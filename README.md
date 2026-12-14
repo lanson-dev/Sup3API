@@ -14,7 +14,9 @@ GPT / Claude 使用兼容协议。3D 接入三选一：
 | Tripo 原生 API | `/providers/tripo/v3` |
 | Meshy 原生 API | `/providers/meshy` |
 
-管理员在「账号管理」配置供应商 API Key、同步模型并绑定分组；应用使用同组的 Sup3API 密钥。支持模型白名单和别名映射。支持范围见 [兼容说明](docs/COMPATIBILITY.md)。
+管理员在「账号管理」配置供应商 API Key、同步模型并绑定分组。应用使用同组的 Sup3API 密钥，通过 `GET /v1/assets/capabilities` 查询可用版本和别名。支持范围见 [兼容说明](docs/COMPATIBILITY.md)。
+
+默认使用供应商积分。标准运行模式可选用[共享钱包按次计费](docs/SUP3API.md#3d-钱包计费)。启用后，创建任务统一走 `/v1/assets/jobs`，仍可查询原生历史任务。
 
 ## 启动
 
@@ -34,4 +36,4 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.local.yml -f depl
 - [3D OpenAPI](docs/sup3/openapi.json)
 - [开发与架构](docs/SUP3API.md)
 
-基于 [Sub2API](https://github.com/Wei-Shaw/sub2api)，使用 [LGPL-3.0](LICENSE)。保留[上游说明](docs/upstream/README.md)。
+当前同步至 [Sub2API v0.2.29](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)，使用 [LGPL-3.0](LICENSE)。保留[上游说明](docs/upstream/README.md)。接入页的内置示例包含 GPT-6.3 Astra 和 GPT Image 2.6。各 Key 的模型权限以分组设置、供应商账号和 `GET /v1/models` 查询结果为准。

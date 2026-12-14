@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
@@ -143,6 +144,12 @@ func OpenAIErrorWriter(c *gin.Context, status int, message string) {
 func RequireGroupAssignment(settingService *service.SettingService, writeError GatewayErrorWriter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
+		if ok && apiKey != nil && apiKey.Group != nil && service.IsAssetPlatform(apiKey.Group.Platform) && !assetGroupEndpointAllowed(c) {
+			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			writeError(c, http.StatusForbidden, "Asset provider groups cannot use LLM endpoints. Use /v1/assets or /providers instead.")
+			c.Abort()
+			return
+		}
 		if !ok || apiKey.GroupID != nil {
 			c.Next()
 			return
@@ -157,4 +164,21 @@ func RequireGroupAssignment(settingService *service.SettingService, writeError G
 		writeError(c, http.StatusForbidden, "API Key is not assigned to any group and cannot be used. Please contact the administrator to assign it to a group.")
 		c.Abort()
 	}
+}
+
+func assetGroupEndpointAllowed(c *gin.Context) bool {
+	path := c.Request.URL.Path
+	if path == "/v1/assets" || strings.HasPrefix(path, "/v1/assets/") || strings.HasPrefix(path, "/providers/") {
+		return true
+	}
+	if c.Request.Method != http.MethodGet {
+		return false
+	}
+	switch c.FullPath() {
+	case "/v1/usage", "/v1/sub2api/billing", "/antigravity/v1/usage",
+		"/models", "/models/:model", "/v1/models", "/v1/models/:model",
+		"/backend-api/codex/models", "/antigravity/models", "/antigravity/v1/models":
+		return true
+	}
+	return false
 }

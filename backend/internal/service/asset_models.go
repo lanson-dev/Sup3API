@@ -7,18 +7,55 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
 const meshyModelSpec = "https://docs.meshy.ai/openapi.json"
 
 var tripoModelDocs = []string{
-	"https://developers.tripo3d.ai/en/docs/generation-text-to-model/standard",
-	"https://developers.tripo3d.ai/en/docs/models-texture",
-	"https://developers.tripo3d.ai/en/docs/animations-rig",
+	"https://developers.tripo3d.ai/en/docs/models-and-versions.md",
+	"https://developers.tripo3d.ai/en/docs/models-texture.md",
+	"https://developers.tripo3d.ai/en/docs/animations-rig.md",
 }
-var tripoModelVersion = regexp.MustCompile(`v[0-9]+\.[0-9]+-[0-9]{8}`)
+
+// Only model entries in the relevant Markdown section are candidates. Scanning
+// an entire HTML page also captures retired examples, navigation and 2D models.
+var tripoModelEntry = regexp.MustCompile("^\\s*(?:\\|\\s*|-\\s*)`((?:v[0-9]+\\.[0-9]+|P[0-9]+)-[0-9]{8})`\\s*(?:\\||—|-)")
+
+func tripoDocumentationModels(body []byte, source string) ([]string, []string) {
+	heading := "### model"
+	operations := []string{"rig"}
+	switch source {
+	case tripoModelDocs[0]:
+		heading = "## 3D Generation Models"
+		operations = []string{"text_to_3d", "image_to_3d", "multi_image_to_3d"}
+	case tripoModelDocs[1]:
+		operations = []string{"retexture"}
+	}
+	ids := []string{}
+	inSection := false
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == heading {
+			inSection = true
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+			break
+		}
+		match := tripoModelEntry.FindStringSubmatch(line)
+		if len(match) == 2 && !strings.Contains(strings.ToLower(line), "retired") {
+			ids = append(ids, match[1])
+		}
+	}
+	return dedupeAndSortModelIDs(ids), operations
+}
 
 // Neither provider publishes an authenticated /models endpoint. Synchronize the
 // official contract instead, and label the source so this is not an entitlement claim.
@@ -82,12 +119,20 @@ func (s *AccountTestService) syncAssetModelCatalog(ctx context.Context, account 
 				}
 			}
 		} else {
-			ids := tripoModelVersion.FindAllString(string(body), -1)
+			ids, operations := tripoDocumentationModels(body, source)
 			if len(ids) == 0 {
 				return nil, newUpstreamModelSyncUpstreamError("Official documentation has no model versions; previous snapshot preserved", nil)
 			}
 			for _, id := range ids {
-				catalog.Metadata[id] = UpstreamModelMetadata{ID: id, OutputModalities: []string{"3d"}}
+				metadata := catalog.Metadata[id]
+				metadata.ID = id
+				metadata.OutputModalities = []string{"3d"}
+				for _, operation := range operations {
+					if !slices.Contains(metadata.Operations, operation) {
+						metadata.Operations = append(metadata.Operations, operation)
+					}
+				}
+				catalog.Metadata[id] = metadata
 			}
 		}
 	}

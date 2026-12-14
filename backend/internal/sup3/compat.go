@@ -134,6 +134,10 @@ func (e *Engine) checkNativeReferences(ctx context.Context, scope *nativeScope, 
 }
 
 func (e *Engine) ServeNativeHTTP(w http.ResponseWriter, r *http.Request, owner, key int64) {
+	if e.Wallet && r.Method == http.MethodPost {
+		nativeError(w, &APIError{Code: "asset_wallet_requires_job", Message: "wallet billing requires /v1/assets/jobs; supported provider payloads may use input_format", HTTPStatus: http.StatusForbidden})
+		return
+	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/providers/"), "/", 2)
 	if len(parts) != 2 {
 		nativeError(w, invalid("missing native provider path"))
@@ -171,7 +175,13 @@ func (e *Engine) ServeNativeHTTP(w http.ResponseWriter, r *http.Request, owner, 
 	}
 	selectionModel := ""
 	resolveAccount := func() error {
-		resolved, binding, err := e.resolve(withModel(r.Context(), selectionModel), provider, scope.Credential)
+		ctx := withModel(r.Context(), selectionModel)
+		if task != "" && r.Method == http.MethodGet && scope.Credential != "" {
+			routing := RoutingFromContext(ctx)
+			routing.ReadOnly = true
+			ctx = WithWallet(ctx, routing)
+		}
+		resolved, binding, err := e.resolve(ctx, provider, scope.Credential)
 		if err != nil {
 			return err
 		}

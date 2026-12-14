@@ -11,8 +11,13 @@ import (
 	"time"
 )
 
-// Store owns only sup3_ tables; no upstream migration or Ent schema is changed.
-type Store struct{ DB *sql.DB }
+// Wallet hooks use the same transaction as the job mutation. The handlers
+// are wired even in legacy mode so previously accepted jobs can still settle.
+type Store struct {
+	DB              *sql.DB
+	Reserve, Settle func(context.Context, *sql.Tx, *Job) error
+	Committed       func(context.Context, *Job)
+}
 type privateArtifact struct {
 	SourceURL string
 	Path      string
@@ -22,12 +27,18 @@ type record struct {
 	OwnerID, KeyID                             int64
 	IdempotencyKey, RequestHash, ResolvedInput string
 	AccountBinding                             string
+	Terms                                      *BillingTerms `json:",omitempty"`
+	InputHash                                  string        `json:",omitempty"`
 	Endpoints                                  []string
 	Files                                      []privateArtifact
 }
 
 func encode(j *Job) ([]byte, error) {
 	r := record{Job: *j, OwnerID: j.OwnerID, KeyID: j.KeyID, IdempotencyKey: j.IdempotencyKey, RequestHash: j.RequestHash, ResolvedInput: j.ResolvedInput, AccountBinding: j.AccountBinding}
+	r.InputHash = j.inputHash
+	if j.Billing != nil {
+		r.Terms = &j.Billing.BillingTerms
+	}
 	for _, s := range j.Steps {
 		r.Endpoints = append(r.Endpoints, s.Endpoint)
 	}
@@ -48,6 +59,13 @@ func decode(b []byte) (*Job, error) {
 	j.RequestHash = r.RequestHash
 	j.ResolvedInput = r.ResolvedInput
 	j.AccountBinding = r.AccountBinding
+	j.inputHash = r.InputHash
+	if j.Billing != nil {
+		if r.Terms == nil {
+			return nil, errors.New("missing asset billing terms")
+		}
+		j.Billing.BillingTerms = *r.Terms
+	}
 	for i := range j.Steps {
 		if i < len(r.Endpoints) {
 			j.Steps[i].Endpoint = r.Endpoints[i]
@@ -91,6 +109,12 @@ func (s *Store) Init(ctx context.Context) error {
  UNIQUE(owner_id,key_id,idempotency_key));
  CREATE INDEX IF NOT EXISTS sup3_jobs_due ON sup3_jobs(next_run) WHERE active;
  CREATE INDEX IF NOT EXISTS sup3_jobs_owner ON sup3_jobs(owner_id,key_id,created_at DESC);
+ CREATE TABLE IF NOT EXISTS sup3_asset_holds (
+ job_id TEXT PRIMARY KEY REFERENCES sup3_jobs(id), owner_id BIGINT NOT NULL, key_id BIGINT NOT NULL,
+ account_id BIGINT NOT NULL, reserved NUMERIC(20,8) NOT NULL CHECK(reserved>0));
+ CREATE INDEX IF NOT EXISTS sup3_holds_owner ON sup3_asset_holds(owner_id);
+ CREATE INDEX IF NOT EXISTS sup3_holds_key ON sup3_asset_holds(key_id);
+ CREATE INDEX IF NOT EXISTS sup3_holds_account ON sup3_asset_holds(account_id);
  CREATE TABLE IF NOT EXISTS sup3_native_calls (
  id TEXT PRIMARY KEY, owner_id BIGINT NOT NULL, key_id BIGINT NOT NULL,
  provider TEXT NOT NULL, credential TEXT NOT NULL, idempotency_key TEXT NOT NULL,
@@ -107,16 +131,33 @@ func (s *Store) Create(ctx context.Context, j *Job) (*Job, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	result, err := s.DB.ExecContext(ctx, `INSERT INTO sup3_jobs(id,owner_id,key_id,idempotency_key,request_hash,active,body) VALUES($1,$2,$3,$4,$5,true,$6) ON CONFLICT(owner_id,key_id,idempotency_key) DO NOTHING`, j.ID, j.OwnerID, j.KeyID, j.IdempotencyKey, j.RequestHash, string(b))
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	n, _ := result.RowsAffected()
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO sup3_jobs(id,owner_id,key_id,idempotency_key,request_hash,active,body) VALUES($1,$2,$3,$4,$5,true,$6) ON CONFLICT(owner_id,key_id,idempotency_key) DO NOTHING`, j.ID, j.OwnerID, j.KeyID, j.IdempotencyKey, j.RequestHash, string(b))
+	if err != nil {
+		return nil, false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return nil, false, err
+	}
 	if n == 1 {
+		if j.Billing != nil {
+			if err := s.reserveWallet(ctx, tx, j); err != nil {
+				return nil, false, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, false, err
+		}
+		s.notifyWallet(ctx, j)
 		return j, true, nil
 	}
 	var old []byte
-	err = s.DB.QueryRowContext(ctx, `SELECT body FROM sup3_jobs WHERE owner_id=$1 AND key_id=$2 AND idempotency_key=$3`, j.OwnerID, j.KeyID, j.IdempotencyKey).Scan(&old)
+	err = tx.QueryRowContext(ctx, `SELECT body FROM sup3_jobs WHERE owner_id=$1 AND key_id=$2 AND idempotency_key=$3`, j.OwnerID, j.KeyID, j.IdempotencyKey).Scan(&old)
 	if err != nil {
 		return nil, false, err
 	}
@@ -124,7 +165,7 @@ func (s *Store) Create(ctx context.Context, j *Job) (*Job, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if prev.RequestHash != j.RequestHash {
+	if prev.RequestHash != j.RequestHash && (prev.inputHash == "" || prev.inputHash != j.inputHash) {
 		return nil, false, &APIError{Code: "idempotency_conflict", Message: "Idempotency-Key was already used with another request", HTTPStatus: 409}
 	}
 	return prev, false, nil
@@ -178,12 +219,23 @@ func (s *Store) Claim(ctx context.Context, id string) (*Job, string, error) {
 }
 func (s *Store) Save(ctx context.Context, j *Job, token string, release bool) error {
 	j.UpdatedAt = time.Now().UTC()
+	if j.Billing != nil && j.Billing.Status == "held" && j.Terminal() {
+		return s.finishBilling(ctx, j, token, release)
+	}
+	return saveJob(ctx, s.DB, j, token, release)
+}
+
+type jobWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func saveJob(ctx context.Context, db jobWriter, j *Job, token string, release bool) error {
 	b, err := encode(j)
 	if err != nil {
 		return err
 	}
 	active := !j.Terminal() || (j.Status == "succeeded" && j.DeliveryStatus == "pending")
-	result, err := s.DB.ExecContext(ctx, `UPDATE sup3_jobs SET body=$1,active=$2,next_run=now()+interval '5 seconds',lease_until=CASE WHEN $3 THEN now() ELSE lease_until END WHERE id=$4 AND lease_token=$5 AND lease_until>now()`, string(b), active, release, j.ID, token)
+	result, err := db.ExecContext(ctx, `UPDATE sup3_jobs SET body=$1,active=$2,next_run=now()+interval '5 seconds',lease_until=CASE WHEN $3 THEN now() ELSE lease_until END WHERE id=$4 AND lease_token=$5 AND lease_until>now()`, string(b), active, release, j.ID, token)
 	if err != nil {
 		return err
 	}

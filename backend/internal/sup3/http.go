@@ -46,14 +46,30 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request, owner, key in
 		out := []Capability{}
 		for _, p := range e.Providers {
 			capability := p.Capability()
-			if e.ResolveProvider != nil {
+			if e.FilterCapability != nil {
+				if err := e.FilterCapability(r.Context(), &capability); err != nil {
+					replyError(w, err)
+					return
+				}
+			} else if e.ResolveProvider != nil {
 				_, _, err := e.resolve(r.Context(), p.Name(), "")
 				capability.Available = err == nil
 			}
 			out = append(out, capability)
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
-		reply(w, 200, map[string]any{"schema_version": SchemaVersion, "providers": out, "billing": "provider_native_credits", "multiplier": 1})
+		result := map[string]any{"schema_version": SchemaVersion, "providers": out, "billing": "provider_native_credits", "multiplier": 1}
+		if e.Wallet {
+			result["billing"] = "wallet"
+			delete(result, "multiplier")
+			for i := range out {
+				if out[i].NativeAPI != nil {
+					out[i].NativeAPI["create_paths"] = []string{}
+					out[i].NativeAPI["creation_enabled"] = false
+				}
+			}
+		}
+		reply(w, 200, result)
 		return
 	}
 	if r.Method == "POST" && (path == "quotes" || path == "jobs") {
@@ -63,12 +79,16 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request, owner, key in
 			return
 		}
 		if path == "quotes" {
-			price, _, resolvedModel, err := e.prepareAccount(r.Context(), &req, "")
+			prepared, err := e.prepareJob(r.Context(), owner, key, req)
 			if err != nil {
 				replyError(w, err)
 				return
 			}
-			reply(w, 200, map[string]any{"request": req, "resolved_model": resolvedModel, "quote": price})
+			result := map[string]any{"request": prepared.Request, "resolved_model": prepared.ResolvedModel, "quote": prepared.Quote}
+			if prepared.Billing != nil {
+				result["billing"] = prepared.Billing
+			}
+			reply(w, 200, result)
 			return
 		}
 		j, created, err := e.Create(r.Context(), owner, key, r.Header.Get("Idempotency-Key"), req)
@@ -81,6 +101,9 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request, owner, key in
 			status = 202
 		}
 		w.Header().Set("Location", "/v1/assets/jobs/"+j.ID)
+		if !j.Terminal() || j.DeliveryStatus == "pending" {
+			w.Header().Set("Retry-After", "5")
+		}
 		reply(w, status, j)
 		return
 	}

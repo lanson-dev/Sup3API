@@ -13,11 +13,14 @@ import (
 )
 
 type Engine struct {
-	Store           *Store
-	Providers       map[string]Provider
-	ResolveProvider ProviderResolver
-	DataDir         string
-	DownloadClient  *http.Client
+	Wallet           bool
+	ProviderUnitUSD  map[string]float64
+	Store            *Store
+	Providers        map[string]Provider
+	ResolveProvider  ProviderResolver
+	FilterCapability func(context.Context, *Capability) error
+	DataDir          string
+	DownloadClient   *http.Client
 }
 
 func NewEngine(store *Store, dir string, providers ...Provider) *Engine {
@@ -56,47 +59,78 @@ func (e *Engine) Create(ctx context.Context, owner, key int64, idempotency strin
 	if err := normalizeContract(&r); err != nil {
 		return nil, false, err
 	}
-	binding := ""
-	resolved := ""
-	if r.Inputs.JobID != "" {
-		source, err := e.Store.Get(ctx, r.Inputs.JobID, owner, key)
-		if err != nil {
-			return nil, false, err
-		}
-		if source.Status != "succeeded" || len(source.Steps) == 0 {
-			return nil, false, invalid("source job must have succeeded")
-		}
-		if source.Request.Provider != r.Provider {
-			return nil, false, invalid("cross-provider job references require exporting and hosting a model_url")
-		}
-		if r.Operation == "animate" && source.Request.Operation != "rig" {
-			return nil, false, invalid("animate requires a rig job")
-		}
-		if r.Provider == "meshy" && r.Operation == "rig" && !source.Request.Textured() {
-			return nil, false, invalid("Meshy rig requires a textured model")
-		}
-		binding = source.AccountBinding
-		if e.ResolveProvider != nil && binding == "" {
-			return nil, false, invalid("legacy source job requires upstream account reconciliation")
-		}
-		resolved = source.Steps[len(source.Steps)-1].UpstreamID
-	}
-	quote, binding, resolvedModel, err := e.prepareAccount(ctx, &r, binding)
+	// Replays must work even after consuming the last dollar, changing prices,
+	// retiring a model, or disabling the original provider account.
+	raw, err := json.Marshal(r)
 	if err != nil {
 		return nil, false, err
 	}
-	b, err := json.Marshal(r)
+	inputHash := sha256.Sum256(raw)
+	inputID := hex.EncodeToString(inputHash[:])
+	if prior, err := e.Store.replay(ctx, owner, key, idempotency, inputID); err != nil || prior != nil {
+		return prior, false, err
+	}
+	if e.Wallet && r.Inputs.JobID == "" {
+		routing := RoutingFromContext(ctx)
+		routing.AccountLoads = e.Store.accountLoads
+		ctx = WithWallet(ctx, routing)
+	}
+	j, err := e.prepareJob(ctx, owner, key, r)
+	if err != nil {
+		return nil, false, err
+	}
+	b, err := json.Marshal(j.Request)
 	if err != nil {
 		return nil, false, err
 	}
 	hash := sha256.Sum256(b)
 	now := time.Now().UTC()
-	cost := quote
-	cost.Credits = 0
-	cost.USD = nil
-	cost.Kind = "pending"
-	j := &Job{ID: "job_" + randomID(), SchemaVersion: SchemaVersion, OwnerID: owner, KeyID: key, Request: r, Status: "queued", Steps: []Step{}, Quote: quote, Cost: cost, DeliveryStatus: "pending", Artifacts: []Artifact{}, Components: map[string]Component{}, CreatedAt: now, UpdatedAt: now, IdempotencyKey: idempotency, RequestHash: hex.EncodeToString(hash[:]), ResolvedInput: resolved, AccountBinding: binding, ResolvedModel: resolvedModel}
+	j.ID, j.SchemaVersion, j.Status = "job_"+randomID(), SchemaVersion, "queued"
+	j.CreatedAt, j.UpdatedAt = now, now
+	j.IdempotencyKey, j.RequestHash, j.inputHash = idempotency, hex.EncodeToString(hash[:]), inputID
+	j.Steps, j.Artifacts, j.Components = []Step{}, []Artifact{}, map[string]Component{}
+	j.Cost, j.DeliveryStatus = j.Quote, "pending"
+	j.Cost.Credits, j.Cost.USD, j.Cost.Kind = 0, nil, "pending"
+	if j.Billing != nil {
+		j.Billing.Status = "held"
+	}
 	return e.Store.Create(ctx, j)
+}
+
+// Both quotes and reservations must resolve a source job with the caller's
+// identity and use its original account for model mapping and pricing.
+func (e *Engine) prepareJob(ctx context.Context, owner, key int64, r Request) (*Job, error) {
+	binding := ""
+	resolved := ""
+	if r.Inputs.JobID != "" {
+		source, err := e.Store.Get(ctx, r.Inputs.JobID, owner, key)
+		if err != nil {
+			return nil, err
+		}
+		if source.Status != "succeeded" || len(source.Steps) == 0 {
+			return nil, invalid("source job must have succeeded")
+		}
+		if source.Request.Provider != r.Provider {
+			return nil, invalid("cross-provider job references require exporting and hosting a model_url")
+		}
+		if r.Operation == "animate" && source.Request.Operation != "rig" {
+			return nil, invalid("animate requires a rig job")
+		}
+		if r.Provider == "meshy" && r.Operation == "rig" && !source.Request.Textured() {
+			return nil, invalid("Meshy rig requires a textured model")
+		}
+		binding = source.AccountBinding
+		if e.ResolveProvider != nil && binding == "" {
+			return nil, invalid("legacy source job requires upstream account reconciliation")
+		}
+		resolved = source.Steps[len(source.Steps)-1].UpstreamID
+	}
+	quote, binding, resolvedModel, billing, err := e.prepareAccount(ctx, &r, binding)
+	if err != nil {
+		return nil, err
+	}
+	return &Job{OwnerID: owner, KeyID: key, Request: r, Quote: quote, Billing: billing,
+		ResolvedInput: resolved, AccountBinding: binding, ResolvedModel: resolvedModel}, nil
 }
 func apiError(err error) *APIError {
 	var a *APIError
@@ -157,7 +191,17 @@ func (e *Engine) advance(ctx context.Context, j *Job, token string) error {
 		j.Error = nil
 		return nil
 	}
-	p, err := e.jobProvider(ctx, j)
+	// A missing account or a permanently unrecognized upstream state must
+	// not hold customer funds indefinitely without appearing in operator review.
+	if j.Billing != nil && time.Since(j.CreatedAt) > 24*time.Hour {
+		j.Status, j.DeliveryStatus = "failed", "unavailable"
+		j.Error = &APIError{Code: "asset_poll_unconfirmed", Message: "upstream task exceeded the polling window; billing requires review"}
+		if len(j.Steps) == 0 {
+			j.Error = &APIError{Code: "asset_queue_expired", Message: "job expired before submission"}
+		}
+		return nil
+	}
+	p, err := e.jobReadProvider(ctx, j)
 	if err != nil {
 		j.Error = apiError(err)
 		return nil
@@ -174,6 +218,9 @@ func (e *Engine) advance(ctx context.Context, j *Job, token string) error {
 		if !a.Retryable {
 			j.Status = "failed"
 			j.DeliveryStatus = "unavailable"
+			if j.Billing != nil {
+				j.Error = &APIError{Code: "asset_poll_unconfirmed", Message: "cannot confirm upstream status; billing requires review"}
+			}
 		}
 		return nil
 	}
@@ -284,13 +331,17 @@ func (e *Engine) Mutate(ctx context.Context, id string, owner, key int64, action
 	if j == nil {
 		return nil, &APIError{Code: "job_busy", Message: "job is being processed; retry shortly", HTTPStatus: 409, Retryable: true}
 	}
-	defer func() { _ = e.Store.Save(context.WithoutCancel(ctx), j, token, true) }()
+	defer func() {
+		if token != "" {
+			e.Store.release(ctx, id, token)
+		}
+	}()
 	switch action {
 	case "retry-delivery", "refresh-artifacts":
 		if j.Status != "succeeded" || (action == "retry-delivery" && j.DeliveryStatus != "failed") {
 			return nil, invalid("refresh requires a succeeded job; retry-delivery requires failed delivery")
 		}
-		p, err := e.jobProvider(ctx, j)
+		p, err := e.jobReadProvider(ctx, j)
 		if err != nil {
 			return nil, err
 		}
@@ -328,8 +379,9 @@ func (e *Engine) Mutate(ctx context.Context, id string, owner, key int64, action
 	default:
 		return nil, invalid("unknown action")
 	}
-	if err = e.Store.Save(ctx, j, token, false); err != nil {
+	if err = e.Store.Save(ctx, j, token, true); err != nil {
 		return nil, err
 	}
+	token = ""
 	return j, nil
 }

@@ -67,7 +67,11 @@ def main():
         print(f'INFO {len(models)} model(s) available to this key; no inference was run')
     if args.assets:
         request('/v1/assets/capabilities', expected=(401, 403))
-        providers = read_json('/v1/assets/capabilities', authenticated=True).get('providers')
+        capabilities = read_json('/v1/assets/capabilities', authenticated=True)
+        providers = capabilities.get('providers')
+        mode = capabilities.get('billing')
+        if mode not in ('wallet', 'provider_native_credits'):
+            raise ValueError('Unknown asset billing mode')
         if not isinstance(providers, list):
             raise ValueError('Expected asset provider capabilities')
         tested = 0
@@ -76,13 +80,24 @@ def main():
                 continue
             if 'sup3api' not in provider.get('input_formats', []):
                 raise ValueError('Provider capabilities do not advertise sup3api input')
+            models = provider.get('models_by_operation', {}).get('text_to_3d', [])
+            if not models:
+                continue
+            default = 'meshy-7.1' if provider['provider'] == 'meshy' else 'v3.1-20260211'
             body = {'provider': provider['provider'], 'operation': 'text_to_3d', 'input_format': 'sup3api',
+                    'model': default if default in models else models[0],
                     'inputs': {'prompt': 'A low-poly wooden crate'}, 'parameters': {'texture': False, 'pbr': False}, 'output': {'formats': ['glb'], 'required_components': ['geometry']}}
             quote = read_json('/v1/assets/quotes', body=body, authenticated=True)
             if not isinstance(quote.get('quote'), dict) or quote.get('request', {}).get('provider') != provider['provider']:
                 raise ValueError('Unexpected quote response')
             if not provider.get('operation_details') or not provider.get('native_api'):
                 raise ValueError('Missing compatibility capabilities')
+            if mode == 'wallet':
+                bill = quote.get('billing', {})
+                if bill.get('unit') != 'USD' or bill.get('status') != 'estimate' or not bill.get('reserved', 0) > 0:
+                    raise ValueError('Expected a priced wallet quote')
+                if provider['native_api'].get('creation_enabled') is not False or provider['native_api'].get('create_paths'):
+                    raise ValueError('Native creation should be disabled for wallet billing')
             native_base = '/providers/' + provider['provider']
             task_path = native_base + ('/v3/tasks/' if provider['provider'] == 'tripo' else '/openapi/v2/text-to-3d/') + 'sup3-smoke-foreign-task'
             request(task_path, expected=(401, 403))
@@ -95,7 +110,7 @@ def main():
                 raise ValueError('Native route boundary check failed')
             tested += 1
         if not tested:
-            raise ValueError('No configured 3D provider; set a server-side Tripo or Meshy API key')
+            raise ValueError('No text-to-3D model available for this key. Check the group, accounts and model allowlist.')
         invalid = {'provider': 'meshy', 'operation': 'text_to_3d', 'input_format': 'meshy',
                    'payload': {'prompt': 'crate', 'unknown': True}}
         result = read_json('/v1/assets/quotes', body=invalid, authenticated=True, expected=400)

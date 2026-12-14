@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Sup3API Assets API",
-    "version": "1.2.0",
-    "description": "Independent asynchronous 3D asset API. Billing uses provider-native credits at multiplier 1, not Sup3API USD wallet debits. Operator must allowlist users. Assets are isolated by owner AND API key. No third-party Studio OAuth or session credentials are used.\n\nProvider options (wrong-operation options are rejected):\nTripo generation: geometry_quality (standard/detailed), smart_low_poly, generate_parts, model_seed, auto_size; textured generation: texture_quality (standard/detailed/extreme; fast requires v3.5), texture_version (v3.5-20260815), texture_seed; text generation: image_seed, negative_prompt. Retexture: texture_quality (fast/standard/detailed/extreme). Rig: rig_type, spec (tripo/mixamo). Animate: animation_in_place.\nMeshy generation: geometry_resolution (standard/2k/4k; Ultra requires meshy-7.1), moderation. Text with texture: texture_prompt. Rig: height_meters.\n\nTripo image inputs are public HTTPS URLs. Meshy also supports base64 PNG/JPEG data URIs (10 MiB decoded/image, 16384 pixels per side; 16 MiB JSON request limit). Tripo multiview order is [front,left,back,right] with front and at least one other view. Meshy uses 1–4 URLs. Cross-provider job references and binary file uploads are not implemented. Explicit native field envelopes are supported for the documented subset. Per-step provider_result preserves upstream task JSON including expiring provider URLs; use authenticated artifact URLs for durable delivery.\n\nNative compatibility: /providers/meshy and /providers/tripo/v3 preserve provider requests and responses for the explicitly listed endpoints. Native tasks are scoped to owner + gateway key + provider credential, separate from unified jobs; files remain provider-managed. No lists, uploads, file tokens, webhooks, historical task import or unlisted endpoints/query parameters. Native credits bypass the LLM wallet. Optional Idempotency-Key replays persisted status/body; uncertain submissions require operator reconciliation.\nUnified output requirements are verified after delivery; unmet requirements can occur after provider charges. No automatic conversion. See /docs/compatibility and /docs/output."
+    "version": "1.3.0",
+    "description": "Independent asynchronous 3D asset API. Read GET /v1/assets/capabilities to discover the billing mode. The default uses provider credits only. In wallet mode, unified jobs reserve USD from the gateway balance. A successful generation settles once, even if artifact delivery later fails. Confirmed failure or cancellation releases the reservation. Uncertain submissions and unconfirmed results require operator review. Operator must allowlist users. Assets are isolated by owner AND API key. No third-party Studio OAuth or session credentials are used.\n\nProvider options (wrong-operation options are rejected):\nTripo generation: geometry_quality (standard/detailed), smart_low_poly, generate_parts, model_seed, auto_size; textured generation: texture_quality (standard/detailed/extreme; fast requires v3.5), texture_version (v3.5-20260815), texture_seed; text generation: image_seed, negative_prompt. Retexture: texture_quality (fast/standard/detailed/extreme). Rig: rig_type, spec (tripo/mixamo). Animate: animation_in_place.\nMeshy generation: geometry_resolution (standard/2k/4k; Ultra requires meshy-7.1 or meshy-7.5, and multi-image 4k requires meshy-7.5), moderation. Text with texture: texture_prompt. Rig: height_meters.\n\nTripo image inputs are public HTTPS URLs. Meshy also supports base64 PNG/JPEG data URIs (10 MiB decoded/image, 16384 pixels per side; 16 MiB JSON request limit). Tripo multiview order is [front,left,back,right] with front and at least one other view. Meshy uses 1–4 URLs. Cross-provider job references and binary file uploads are not implemented. Explicit native field envelopes are supported for the documented subset. Per-step provider_result preserves upstream task JSON including expiring provider URLs; use authenticated artifact URLs for durable delivery.\n\nNative compatibility: /providers/meshy and /providers/tripo/v3 preserve provider requests and responses for the explicitly listed endpoints. Native tasks are scoped to owner + gateway key + provider credential, separate from unified jobs; files remain provider-managed. No lists, uploads, file tokens, webhooks, historical task import or unlisted endpoints/query parameters. In wallet mode, native POST requests return 403 asset_wallet_requires_job. Use a supported native payload envelope at /v1/assets/jobs. Optional Idempotency-Key replays persisted status/body; uncertain submissions require operator reconciliation.\nUnified output requirements are verified after delivery; unmet requirements can occur after provider charges. No automatic conversion. See /docs/compatibility and /docs/output."
   },
   "servers": [
     {
@@ -38,13 +38,22 @@
                       }
                     },
                     "billing": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": [
+                        "provider_native_credits",
+                        "wallet"
+                      ]
                     },
                     "multiplier": {
                       "type": "number"
                     }
                   },
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "required": [
+                    "schema_version",
+                    "providers",
+                    "billing"
+                  ]
                 }
               }
             }
@@ -65,7 +74,7 @@
     "/v1/assets/quotes": {
       "post": {
         "operationId": "quoteJob",
-        "summary": "Validate and estimate native credits",
+        "summary": "Validate and estimate supplier credits and any wallet reservation without charging",
         "responses": {
           "200": {
             "description": "Success",
@@ -75,13 +84,25 @@
                   "type": "object",
                   "properties": {
                     "request": {
-                      "$ref": "#/components/schemas/Request"
+                      "$ref": "#/components/schemas/UnifiedRequest"
                     },
                     "quote": {
                       "$ref": "#/components/schemas/Price"
+                    },
+                    "resolved_model": {
+                      "type": "string",
+                      "description": "Upstream version after account mapping, empty or absent for operations without a model version."
+                    },
+                    "billing": {
+                      "$ref": "#/components/schemas/WalletBilling"
                     }
                   },
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "required": [
+                    "request",
+                    "resolved_model",
+                    "quote"
+                  ]
                 }
               }
             }
@@ -122,6 +143,21 @@
                   "$ref": "#/components/schemas/Job"
                 }
               }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Relative path to this job."
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Suggested polling interval in seconds when generation or delivery is pending."
+              }
             }
           },
           "default": {
@@ -141,6 +177,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/Job"
                 }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Relative path to this job."
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Suggested polling interval in seconds when generation or delivery is pending."
               }
             }
           }
@@ -1477,6 +1528,13 @@
           },
           "output_validation": {
             "$ref": "#/components/schemas/OutputValidation"
+          },
+          "resolved_model": {
+            "type": "string",
+            "description": "Upstream version after account mapping, empty or absent for operations without a model version."
+          },
+          "billing": {
+            "$ref": "#/components/schemas/WalletBilling"
           }
         },
         "required": [
@@ -1539,7 +1597,7 @@
           },
           "models_by_operation": {
             "type": "object",
-            "description": "Supported model versions for each operation; empty array means omit model.",
+            "description": "Verified versions and exact aliases visible to the current key, grouped by operation. An empty list can mean no access. Omit model for Meshy rig/animate and Tripo animate. Validate availability and price with a quote.",
             "additionalProperties": {
               "type": "array",
               "items": {
@@ -1556,7 +1614,7 @@
           "native_api": {
             "type": "object",
             "additionalProperties": true,
-            "description": "base_url, create_paths, task_query, delete, sse, list, file_upload, webhooks, historical_tasks, optional_idempotency, response, billing, artifact_retention."
+            "description": "base_url, create_paths, task_query, delete, sse, list, file_upload, webhooks, historical_tasks, optional_idempotency, response, billing, artifact_retention. In wallet mode creation_enabled is false and create_paths is empty."
           },
           "operation_details": {
             "type": "object",
@@ -1769,6 +1827,47 @@
         "type": "object",
         "additionalProperties": true,
         "description": "Unmodified provider JSON. Meshy create returns result task ID; Tripo create returns code and data.task_id. Unknown fields retained."
+      },
+      "WalletBilling": {
+        "type": "object",
+        "description": "Gateway wallet amounts in USD, separate from supplier credits. A quote reserves nothing. Held and review retain the entire reservation. Settled may include a partial refund after review.",
+        "properties": {
+          "unit": {
+            "type": "string",
+            "const": "USD"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "estimate",
+              "held",
+              "review",
+              "settled",
+              "refunded"
+            ]
+          },
+          "reserved": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Estimated at quote time. Fixed when the job is accepted."
+          },
+          "charged": {
+            "type": "number",
+            "minimum": 0
+          },
+          "refunded": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "unit",
+          "status",
+          "reserved",
+          "charged",
+          "refunded"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {

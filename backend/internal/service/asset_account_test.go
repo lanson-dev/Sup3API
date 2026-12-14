@@ -28,6 +28,30 @@ func (a *assetAccountAdmin) GetGroup(context.Context, int64) (*Group, error) {
 	return &Group{ID: 7, Platform: "meshy", Status: StatusActive}, nil
 }
 
+func TestAssetWalletSpareCapacityPreservesModelAndBinding(t *testing.T) {
+	a := &assetAccountAdmin{}
+	for i, model := range []string{"meshy-6", "meshy-7.5", "meshy-6"} {
+		a.accounts = append(a.accounts, Account{
+			ID: int64(i + 1), GroupIDs: []int64{7}, Platform: "meshy", Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Concurrency: 1,
+			Credentials: map[string]any{"api_key": "test", "model_mapping": map[string]any{"fast": model}},
+		})
+	}
+	loads := map[int64]int{1: 1}
+	ctx := sup3.WithWallet(context.Background(), sup3.Routing{GroupID: 7, Model: "fast",
+		AccountLoads: func(context.Context, []int64) (map[int64]int, error) { return loads, nil },
+	})
+	_, binding, err := ResolveAssetAccount(ctx, a, "meshy", "")
+	require.NoError(t, err)
+	require.Equal(t, sup3.AccountBinding(3, "test"), binding)
+	loads[3] = 1
+	_, _, err = ResolveAssetAccount(ctx, a, "meshy", "")
+	require.ErrorContains(t, err, "asset_concurrency_limit")
+	_, bound, err := ResolveAssetAccount(ctx, a, "meshy", binding)
+	require.NoError(t, err)
+	require.Equal(t, binding, bound)
+}
+
 func TestAssetAccountSelectionAndCredentialPinning(t *testing.T) {
 	a := &assetAccountAdmin{accounts: []Account{
 		{ID: 1, GroupIDs: []int64{7}, Platform: "meshy", Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 10, Credentials: map[string]any{"api_key": "first"}},
@@ -68,6 +92,68 @@ func TestAssetAccountValidation(t *testing.T) {
 		delete(a.Credentials, "base_url")
 		a.Credentials["api_key"] = ""
 		require.Error(t, ValidateAssetAccount(a))
+	}
+}
+
+func TestAssetAccountCostMultiplier(t *testing.T) {
+	for _, rate := range []float64{0, 0.5, 2, -1} {
+		account := Account{ID: 1, GroupIDs: []int64{7}, Platform: "meshy", Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, RateMultiplier: &rate, Credentials: map[string]any{"api_key": "private-test-key"}}
+		admin := &assetAccountAdmin{accounts: []Account{account}}
+		provider, _, err := ResolveAssetAccount(sup3.WithRouting(context.Background(), 7), admin, "meshy", "")
+		require.NoError(t, err)
+		require.Equal(t, account.BillingRateMultiplier(), provider.(*sup3.RemoteProvider).AccountRateMultiplier)
+	}
+}
+
+func TestAssetAccountReadOnlyQuotaExhaustion(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, extra := range []map[string]any{
+		{"quota_limit": 1.0, "quota_used": 1.0},
+		{"quota_daily_limit": 1.0, "quota_daily_used": 1.0, "quota_daily_start": now},
+		{"quota_weekly_limit": 1.0, "quota_weekly_used": 1.0, "quota_weekly_start": now},
+	} {
+		account := Account{ID: 1, GroupIDs: []int64{7}, Platform: "meshy", Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"api_key": "test-only"}, Extra: extra}
+		admin := &assetAccountAdmin{accounts: []Account{account}}
+		binding := sup3.AccountBinding(account.ID, "test-only")
+		ctx := sup3.WithRouting(context.Background(), 7)
+		_, _, err := ResolveAssetAccount(ctx, admin, "meshy", binding)
+		require.Error(t, err, "a bound account must still reject new consumption")
+		readCtx := sup3.WithWallet(ctx, sup3.Routing{GroupID: 7, ReadOnly: true})
+		_, _, err = ResolveAssetAccount(readCtx, admin, "meshy", "")
+		require.Error(t, err, "read access must not select an exhausted account for a new task")
+		_, resolved, err := ResolveAssetAccount(readCtx, admin, "meshy", binding)
+		require.NoError(t, err)
+		require.Equal(t, binding, resolved)
+		require.False(t, account.IsSchedulable(), "ordinary scheduling must still enforce quota")
+	}
+
+	for name, block := range map[string]func(*Account){
+		"disabled":      func(a *Account) { a.Status = "inactive" },
+		"unschedulable": func(a *Account) { a.Schedulable = false },
+		"expired": func(a *Account) {
+			past := time.Now().Add(-time.Hour)
+			a.ExpiresAt, a.AutoPauseOnExpired = &past, true
+		},
+		"overload": func(a *Account) { future := time.Now().Add(time.Hour); a.OverloadUntil = &future },
+		"rate limit": func(a *Account) {
+			future := time.Now().Add(time.Hour)
+			a.RateLimitResetAt = &future
+		},
+		"cooldown": func(a *Account) {
+			future := time.Now().Add(time.Hour)
+			a.TempUnschedulableUntil = &future
+		},
+		"credential rotated": func(a *Account) { a.Credentials["api_key"] = "replacement-test-only" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			account := Account{ID: 1, GroupIDs: []int64{7}, Platform: "meshy", Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"api_key": "test-only"}, Extra: map[string]any{"quota_limit": 1.0, "quota_used": 1.0}}
+			block(&account)
+			ctx := sup3.WithWallet(context.Background(), sup3.Routing{GroupID: 7, ReadOnly: true})
+			_, _, err := ResolveAssetAccount(ctx, &assetAccountAdmin{accounts: []Account{account}}, "meshy", sup3.AccountBinding(1, "test-only"))
+			require.Error(t, err, "read-only quota exemption must preserve other account restrictions")
+		})
 	}
 }
 

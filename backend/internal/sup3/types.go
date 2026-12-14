@@ -117,6 +117,7 @@ func invalid(message string) error {
 }
 
 type Job struct {
+	Billing          *Billing             `json:"billing,omitempty"`
 	ResolvedModel    string               `json:"resolved_model,omitempty"`
 	OutputValidation *OutputValidation    `json:"output_validation,omitempty"`
 	ID               string               `json:"id"`
@@ -138,8 +139,29 @@ type Job struct {
 	// These fields are persisted separately from the public JSON view.
 	IdempotencyKey string `json:"-"`
 	RequestHash    string `json:"-"`
+	inputHash      string
 	ResolvedInput  string `json:"-"`
 	AccountBinding string `json:"-"`
+}
+
+// Billing is the USD wallet view. Supplier credits remain in Quote and Cost.
+// Internal accounting terms are persisted separately, never sent to clients.
+type Billing struct {
+	Unit         string  `json:"unit"`
+	Status       string  `json:"status"`
+	Reserved     float64 `json:"reserved"`
+	Charged      float64 `json:"charged"`
+	Refunded     float64 `json:"refunded"`
+	BillingTerms `json:"-"`
+}
+
+type BillingTerms struct {
+	GroupID, AccountID                              int64
+	BaseCost, RateMultiplier, AccountRateMultiplier float64
+	ProviderCostUSD                                 *float64
+	ProviderUnitUSD                                 float64
+	ReviewedBy                                      int64
+	ReviewReason                                    string
 }
 
 func (j *Job) Terminal() bool {

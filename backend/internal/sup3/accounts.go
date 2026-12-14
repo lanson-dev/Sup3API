@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 )
 
 // ProviderResolver selects a managed account when binding is empty, otherwise
@@ -43,16 +44,32 @@ func (e *Engine) jobProvider(ctx context.Context, j *Job) (Provider, error) {
 	return p, err
 }
 
+func (e *Engine) jobReadProvider(ctx context.Context, j *Job) (Provider, error) {
+	routing := RoutingFromContext(ctx)
+	routing.ReadOnly = len(j.Steps) > 0
+	return e.jobProvider(WithWallet(ctx, routing), j)
+}
+
 // Routing context is attached only by the authenticated gateway, never decoded
 // from client JSON. Workers use their persisted account binding instead.
 type routingKey struct{}
 type Routing struct {
-	GroupID int64
-	Model   string
+	// AccountLoads is set for new, unbound wallet jobs only. The reservation
+	// transaction is authoritative if simultaneous requests race.
+	AccountLoads func(context.Context, []int64) (map[int64]int, error)
+	GroupID      int64
+	Model        string
+	// ReadOnly permits polling a bound task after its account quota is exhausted.
+	ReadOnly bool
+	Quote    func(context.Context, Request, string) (*Billing, error)
+	Check    func(context.Context, string) error
 }
 
 func WithRouting(ctx context.Context, groupID int64) context.Context {
 	return context.WithValue(ctx, routingKey{}, Routing{GroupID: groupID})
+}
+func WithWallet(ctx context.Context, routing Routing) context.Context {
+	return context.WithValue(ctx, routingKey{}, routing)
 }
 func RoutingFromContext(ctx context.Context) Routing {
 	value, _ := ctx.Value(routingKey{}).(Routing)
@@ -64,12 +81,12 @@ func withModel(ctx context.Context, model string) context.Context {
 	return context.WithValue(ctx, routingKey{}, routing)
 }
 
-func (e *Engine) prepareAccount(ctx context.Context, r *Request, binding string) (Price, string, string, error) {
+func (e *Engine) prepareAccount(ctx context.Context, r *Request, binding string) (Price, string, string, *Billing, error) {
 	if _, ok := e.Providers[r.Provider]; !ok {
-		return Price{}, "", "", invalid("unknown provider")
+		return Price{}, "", "", nil, invalid("unknown provider")
 	}
 	if err := normalizeContract(r); err != nil {
-		return Price{}, "", "", err
+		return Price{}, "", "", nil, err
 	}
 	if remote, ok := e.Providers[r.Provider].(*RemoteProvider); ok && r.Model == "" {
 		r.Model = remote.DefaultModel(r.Operation)
@@ -78,7 +95,7 @@ func (e *Engine) prepareAccount(ctx context.Context, r *Request, binding string)
 
 	provider, binding, err := e.resolve(withModel(ctx, model), r.Provider, binding)
 	if err != nil {
-		return Price{}, "", "", err
+		return Price{}, "", "", nil, err
 	}
 	upstream := *r
 	if remote, ok := provider.(*RemoteProvider); ok && remote.ResolveModel != nil && upstream.Model != "" {
@@ -86,7 +103,7 @@ func (e *Engine) prepareAccount(ctx context.Context, r *Request, binding string)
 	}
 	price, err := e.Prepare(&upstream)
 	if err != nil {
-		return Price{}, "", "", err
+		return Price{}, "", "", nil, err
 	}
 	publicModel := r.Model
 	if publicModel == "" {
@@ -94,5 +111,27 @@ func (e *Engine) prepareAccount(ctx context.Context, r *Request, binding string)
 	}
 	*r = upstream
 	r.Model = publicModel
-	return price, binding, upstream.Model, nil
+	var billing *Billing
+	if e.Wallet {
+		quote := RoutingFromContext(ctx).Quote
+		id, _, managed := strings.Cut(binding, ":")
+		accountID, parseErr := strconv.ParseInt(id, 10, 64)
+		if !managed || parseErr != nil || accountID <= 0 || quote == nil {
+			return Price{}, "", "", nil, walletUnavailable()
+		}
+		billing, err = quote(ctx, *r, upstream.Model)
+		if err != nil {
+			return Price{}, "", "", nil, err
+		}
+		if billing == nil || billing.Reserved <= 0 || billing.GroupID != RoutingFromContext(ctx).GroupID {
+			return Price{}, "", "", nil, walletUnavailable()
+		}
+		billing.AccountID = accountID
+		billing.AccountRateMultiplier = 1
+		if remote, ok := provider.(*RemoteProvider); ok {
+			billing.AccountRateMultiplier = remote.AccountRateMultiplier
+		}
+		billing.ProviderUnitUSD = e.ProviderUnitUSD[r.Provider]
+	}
+	return price, binding, upstream.Model, billing, nil
 }

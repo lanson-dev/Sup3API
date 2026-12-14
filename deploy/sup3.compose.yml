@@ -6,3 +6,6 @@ services:
       SUP3_ENABLED: "true"
       SUP3_ALLOWED_USER_IDS: ${SUP3_ALLOWED_USER_IDS:?Set explicitly provisioned user IDs}
       SUP3_DATA_DIR: /app/data/sup3-assets
+      SUP3_BILLING_MODE: ${SUP3_BILLING_MODE:-provider_native_credits}
+      SUP3_TRIPO_CREDIT_USD: ${SUP3_TRIPO_CREDIT_USD:-0.01}
+      SUP3_MESHY_CREDIT_USD: ${SUP3_MESHY_CREDIT_USD:-}

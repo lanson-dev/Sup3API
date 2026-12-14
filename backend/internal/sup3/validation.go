@@ -64,15 +64,17 @@ func validateSemantics(r Request) error {
 		if (r.Operation == "rig" || r.Operation == "animate") && r.Model != "" {
 			return invalid("Meshy rig/animate do not accept model versions")
 		}
-		if r.Operation == "retexture" && r.Model != "meshy-7" && r.Model != "meshy-6" && r.Model != "meshy-6-lite" {
-			return invalid("unsupported Meshy retexture model")
+		if r.Operation == "retexture" {
+			if _, ok := findModel(r.Provider, r.Operation, r.Model); !ok {
+				return invalid("unsupported Meshy retexture model")
+			}
 		}
 	} else {
 		if r.Operation == "animate" && r.Model != "" {
 			return invalid("Tripo animate inherits the rig model")
 		}
 		if r.Operation == "rig" {
-			if r.Model != "v1.0-20240301" && r.Model != "v2.5-20260210" {
+			if _, ok := findModel(r.Provider, r.Operation, r.Model); !ok {
 				return invalid("unsupported Tripo rig model")
 			}
 			rig := option(r, "rig_type", "biped")
@@ -87,11 +89,15 @@ func validateSemantics(r Request) error {
 				return invalid("unsupported rig spec")
 			}
 		}
-		if r.Operation == "retexture" && r.Model != "v3.5-20260815" {
-			return invalid("unsupported Tripo texture model")
+		if r.Operation == "retexture" {
+			if _, ok := findModel(r.Provider, r.Operation, r.Model); !ok {
+				return invalid("unsupported Tripo texture model")
+			}
 		}
-		if v := option(r, "texture_version", ""); v != "" && v != "v3.5-20260815" {
-			return invalid("unsupported texture_version")
+		if v := option(r, "texture_version", ""); v != "" {
+			if _, ok := findModel(r.Provider, "retexture", v); !ok {
+				return invalid("unsupported texture_version")
+			}
 		}
 		seen := map[string]bool{}
 		for _, a := range r.Parameters.Animations {

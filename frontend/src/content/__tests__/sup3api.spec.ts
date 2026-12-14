@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildRequest, curlExample, sdkExample, docs, type BuildInput } from '../sup3api'
+import { buildRequest, curlExample, sdkExample, docs, assetModels, protocols, type BuildInput } from '../sup3api'
 
 const base: BuildInput = { protocol:'responses', model:'test-model', prompt:'Describe this image', image:'https://example.com/a.png', operation:'image_to_3d', images:[], source:'job_owned', texture:true, pbr:true, animation:'0,1', native:false }
 
@@ -42,6 +42,15 @@ describe('Sup3API protocol examples', () => {
       expect(buildRequest({...base,protocol,formats:['glb'],requiredComponents:['geometry'],extensions:{moderation:true}})).toMatchObject({output:{formats:['glb'],required_components:['geometry']},extensions:{[protocol]:{moderation:true}}})
     }
     for(const lang of ['javascript','python'] as const)expect(sdkExample('/providers/meshy/openapi/v2/text-to-3d',{mode:'preview'},lang)).toContain('Idempotency-Key')
+  })
+  it('keeps stable offline defaults while offering Meshy 7.5 and removing the retired Tripo model',()=>{
+    expect(protocols.find(p=>p.id==='meshy')?.model).toBe('meshy-7.1')
+    expect(protocols.find(p=>p.id==='tripo')?.model).toBe('v3.1-20260211')
+    for(const operation of ['text_to_3d','image_to_3d','multi_image_to_3d']) expect(assetModels.meshy![operation]).toContain('meshy-7.5')
+    expect(JSON.stringify(assetModels.tripo)).not.toContain('v2.5-20250123')
+    const lifecycle=docs.find(doc=>doc.id==='lifecycle')!
+    expect(JSON.stringify(lifecycle)).toContain('job.billing.charged')
+    expect(JSON.stringify(docs.find(doc=>doc.id==='compatibility'))).toContain('禁用原生 POST')
   })
 
 })

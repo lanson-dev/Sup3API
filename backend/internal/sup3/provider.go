@@ -16,9 +16,10 @@ import (
 )
 
 type RemoteProvider struct {
-	ID, Key, BaseURL string
-	Client           *http.Client
-	ResolveModel     func(string) string
+	ID, Key, BaseURL      string
+	Client                *http.Client
+	ResolveModel          func(string) string
+	AccountRateMultiplier float64
 }
 
 func NewProvider(name, key string) *RemoteProvider {
@@ -26,22 +27,15 @@ func NewProvider(name, key string) *RemoteProvider {
 	if name == "tripo" {
 		base = "https://openapi.tripo3d.ai/v3"
 	}
-	return &RemoteProvider{ID: name, Key: key, BaseURL: base, Client: &http.Client{Timeout: 90 * time.Second}}
+	return &RemoteProvider{ID: name, Key: key, BaseURL: base, Client: &http.Client{Timeout: 90 * time.Second}, AccountRateMultiplier: 1}
 }
 func (p *RemoteProvider) Name() string { return p.ID }
 func (p *RemoteProvider) Capability() Capability {
-	models := []string{"meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2"}
+	byOperation := modelsByOperation(p.ID)
+	models := byOperation["text_to_3d"]
 	notes := []string{"text_to_3d with texture runs preview then refine", "target_faces is an approximate target; max_faces is unsupported", "rig and animate require a compatible humanoid model", "multi_image_to_3d accepts 1-4 views"}
 	if p.ID == "tripo" {
-		models = []string{"v3.1-20260211", "v3.0-20250812", "v2.5-20250123"}
 		notes = []string{"max_faces is an upper limit; target_faces is unsupported", "quad topology produces FBX; portable component extraction requires GLB", "multi_image_to_3d requires four positional slots: front,left,back,right, at least two nonempty"}
-	}
-	byOperation := map[string][]string{"text_to_3d": models, "image_to_3d": models, "multi_image_to_3d": models, "retexture": {"meshy-7", "meshy-6", "meshy-6-lite"}, "rig": {}, "animate": {}}
-	if p.ID == "tripo" {
-		byOperation["retexture"] = []string{"v3.5-20260815"}
-		byOperation["rig"] = []string{"v1.0-20240301", "v2.5-20260210"}
-	} else {
-		byOperation["multi_image_to_3d"] = []string{"meshy-7.1", "meshy-6", "meshy-6-lite"}
 	}
 	formats := []string{"glb", "fbx"}
 	if p.ID == "meshy" {

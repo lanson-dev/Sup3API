@@ -1,9 +1,9 @@
 export type Protocol = 'responses' | 'chat' | 'claude' | 'images' | 'tripo' | 'meshy'
 export const protocols: { id: Protocol; label: string; endpoint: string; model: string; output: string }[] = [
-  { id: 'responses', label: 'GPT · Responses', endpoint: '/v1/responses', model: 'gpt-5.6-sol', output: 'output[] · usage · 工具调用 · SSE' },
-  { id: 'chat', label: 'GPT · Chat', endpoint: '/v1/chat/completions', model: 'gpt-5.6-sol', output: 'choices[] · tool_calls · usage · SSE' },
+  { id: 'responses', label: 'GPT · Responses', endpoint: '/v1/responses', model: 'gpt-6.3-astra', output: 'output[] · usage · 工具调用 · SSE' },
+  { id: 'chat', label: 'GPT · Chat', endpoint: '/v1/chat/completions', model: 'gpt-6.3-astra', output: 'choices[] · tool_calls · usage · SSE' },
   { id: 'claude', label: 'Claude', endpoint: '/v1/messages', model: 'claude-opus-5-5', output: 'content[] · stop_reason · usage · SSE' },
-  { id: 'images', label: 'GPT · Images', endpoint: '/v1/images/generations', model: 'gpt-image-2.5-sunburst', output: 'data[] · b64_json / url · usage（如上游提供）' },
+  { id: 'images', label: 'GPT · Images', endpoint: '/v1/images/generations', model: 'gpt-image-2.6-sunburst', output: 'data[] · b64_json / url · usage（如上游提供）' },
   { id: 'tripo', label: 'Tripo · 3D', endpoint: '/v1/assets/jobs', model: 'v3.1-20260211', output: 'job · artifacts[] · components · steps[].provider_result' },
   { id: 'meshy', label: 'Meshy · 3D', endpoint: '/v1/assets/jobs', model: 'meshy-7.1', output: 'job · artifacts[] · components · steps[].provider_result' },
 ]
@@ -12,8 +12,8 @@ export const operations = [
   ['retexture', '模型重纹理'], ['rig', '自动绑定骨骼'], ['animate', '生成动画'],
 ]
 export const assetModels: Record<string, Record<string, string[]>> = {
-  tripo: { text_to_3d: ['v3.1-20260211', 'v3.0-20250812', 'v2.5-20250123'], image_to_3d: ['v3.1-20260211', 'v3.0-20250812', 'v2.5-20250123'], multi_image_to_3d: ['v3.1-20260211', 'v3.0-20250812', 'v2.5-20250123'], retexture: ['v3.5-20260815'], rig: ['v1.0-20240301', 'v2.5-20260210'], animate: [] },
-  meshy: { text_to_3d: ['meshy-7.1', 'meshy-6', 'meshy-6-lite', 'meshy-t2'], image_to_3d: ['meshy-7.1', 'meshy-6', 'meshy-6-lite', 'meshy-t2'], multi_image_to_3d: ['meshy-7.1', 'meshy-6', 'meshy-6-lite'], retexture: ['meshy-7', 'meshy-6', 'meshy-6-lite'], rig: [], animate: [] },
+  tripo: { text_to_3d: ['v3.1-20260211', 'v3.0-20250812'], image_to_3d: ['v3.1-20260211', 'v3.0-20250812'], multi_image_to_3d: ['v3.1-20260211', 'v3.0-20250812'], retexture: ['v3.5-20260815'], rig: ['v1.0-20240301', 'v2.5-20260210'], animate: [] },
+  meshy: { text_to_3d: ['meshy-7.1', 'meshy-7.5', 'meshy-6', 'meshy-6-lite', 'meshy-t2'], image_to_3d: ['meshy-7.1', 'meshy-7.5', 'meshy-6', 'meshy-6-lite', 'meshy-t2'], multi_image_to_3d: ['meshy-7.1', 'meshy-7.5', 'meshy-6', 'meshy-6-lite'], retexture: ['meshy-7', 'meshy-6', 'meshy-6-lite'], rig: [], animate: [] },
 }
 export type RequestBody = Record<string, unknown>
 export interface BuildInput { protocol: Protocol; model: string; prompt: string; image: string; operation: string; images: string[]; source: string; texture: boolean; pbr: boolean; animation: string; native: boolean; formats?: string[]; requiredComponents?: string[]; extensions?: RequestBody }
@@ -107,7 +107,7 @@ export const docs: DocPage[] = [
     { title: '1. 创建 Sup3API 密钥', text: ['登录控制台，在「API 密钥」中创建密钥并选择可用分组。模型路由和权限受分组控制。3D 密钥须绑定已配置 Tripo/Meshy 账号的对应供应商分组或综合分组，并由运营者开通资产额度访问。上游供应商密钥由服务端管理。'], links: [{label:'管理 API 密钥 ↗',href:'/keys'}] },
     { title: '2. 设置服务地址', text: ['SUP3API_BASE_URL 填写本站根地址，不带 /v1。OpenAI SDK 的 base_url 则需要在根地址后加 /v1；Anthropic SDK 的 base_url 使用根地址。不要同时重复拼接 /v1。'], code: 'export SUP3API_BASE_URL="https://YOUR_SUP3API_HOST"\nexport SUP3API_API_KEY="YOUR_SUP3API_KEY"\n# New logical job: create a new ID. Retrying the same job: reuse it.\nexport JOB_REQUEST_ID="asset-example-001"', label:'Shell 环境变量' },
     { title: '3. 请求文本或图像理解', endpoint:'POST /v1/responses', code:curlExample('/v1/responses',sample('responses')),label:'cURL' },
-    { title: '4. 创建三维任务', endpoint:'POST /v1/assets/jobs',code:curlExample('/v1/assets/jobs',sample('tripo')),label:'cURL',note:'创建任务会消耗供应商额度。先调用 /v1/assets/quotes 校验参数并获取估价；报价本身不创建生成任务。' },
+    { title: '4. 创建三维任务', endpoint:'POST /v1/assets/jobs',code:curlExample('/v1/assets/jobs',sample('tripo')),label:'cURL',note:'创建任务会产生费用。先调用 /v1/assets/quotes 校验并估价；wallet 模式在创建时从账户 USD 钱包预留费用，报价本身不冻结余额或创建任务。' },
     { title: '5. 轮询并下载', code:'curl "$SUP3API_BASE_URL/v1/assets/jobs/$JOB_ID" \\\n  -H "Authorization: Bearer $SUP3API_API_KEY"\n\n# After status=succeeded AND delivery_status=ready:\ncurl "$SUP3API_BASE_URL$ARTIFACT_URL" \\\n  -H "Authorization: Bearer $SUP3API_API_KEY" \\\n  -o model.glb',label:'cURL', text:['建议每 3–5 秒轮询。分别判断执行状态与交付状态。不要因为下载失败而重新提交生成任务。'] },
   ] },
   { id:'authentication',group:'开始',title:'认证与访问',intro:'所有模型接口使用 Sup3API API Key。网页登录会话用于控制台，不能代替模型接口的密钥。',sections:[
@@ -117,7 +117,7 @@ export const docs: DocPage[] = [
   ]},
   {id:'models',group:'开始',title:'模型与能力',intro:'先发现可用能力，再决定输入与输出。本站不把所有供应商的模型视为可互换的同一种资源。',sections:[
     {title:'语言与图像模型',endpoint:'GET /v1/models',code:'curl "$SUP3API_BASE_URL/v1/models" \\\n  -H "Authorization: Bearer $SUP3API_API_KEY"',label:'cURL',text:['返回当前 Key 允许访问的模型列表。列表不是所有模态、工具、文件操作的能力保证；还需结合模型官方说明和上游账号类型。本站未配置上游时，会返回相应不可用错误。']},
-    {title:'三维模型能力',endpoint:'GET /v1/assets/capabilities',headers:['字段','含义'],rows:[['providers[].available','当前密钥分组内是否存在启用且可调度的上游账号，不代表已验证余额'],['models_by_operation','每种操作可选模型版本；rig 与生成模型不是同一套版本'],['operation_details','格式条件、扩展字段类型与枚举'],['native_api','已覆盖原生端点与兼容限制'],['operations','支持的生成、重纹理、绑定与动画操作'],['input_formats','sup3api 统一格式，以及 tripo 或 meshy 字段适配格式'],['billing / multiplier','provider_native_credits / 1；不是 LLM 的 USD 余额']]},
+    {title:'三维模型能力',endpoint:'GET /v1/assets/capabilities',headers:['字段','含义'],rows:[['providers[].available','当前密钥分组内是否存在启用且可调度的上游账号，不代表已验证余额'],['models_by_operation','每种操作可选模型版本；rig 与生成模型不是同一套版本'],['operation_details','格式条件、扩展字段类型与枚举'],['native_api','已覆盖原生端点与兼容限制'],['operations','支持的生成、重纹理、绑定与动画操作'],['input_formats','sup3api 统一格式，以及 tripo 或 meshy 字段适配格式'],['billing','wallet：账户 USD 钱包；provider_native_credits：运营者供应商积分']],text:['接入页点击「查询资产能力」后使用 models_by_operation 更新模型选项；未查询时显示离线示例。切换 Key 会清除先前的能力和任务数据。']},
     {title:'三维操作选择',headers:['操作','输入','输出'],rows:operations.map(([op,name])=>[`${op} · ${name}`,op==='text_to_3d'?'prompt':op==='image_to_3d'?'images[1]':op==='multi_image_to_3d'?'images[1–4]':op==='animate'?'rig job_id + animations':'job_id 或 model_url',op==='rig'?'绑定模型 / 骨骼 / 权重':op==='animate'?'动画模型 / 动画轨道':'模型 / 材质 / 贴图（取决于参数）'])},
   ]},
   {id:'responses',group:'文本与图像',title:'GPT · Responses',intro:'使用 OpenAI Responses 请求结构，将文本与图像内容块发送给支持视觉的模型。完整返回 output 数组及用量，不只返回最终文本。',sections:[
@@ -134,20 +134,20 @@ export const docs: DocPage[] = [
   ]},
   {id:'images',group:'文本与图像',title:'图像生成与编辑',intro:'GPT Image 接收文字生成图像，也可通过编辑接口接收图片与提示词。图像模型与用于视觉理解的语言模型需要分别选择。',sections:[
     {title:'文生图',endpoint:'POST /v1/images/generations',code:curlExample('/v1/images/generations',sample('images')),label:'cURL'},
-    {title:'图像编辑',endpoint:'POST /v1/images/edits',code:'curl "$SUP3API_BASE_URL/v1/images/edits" \\\n  -H "Authorization: Bearer $SUP3API_API_KEY" \\\n  -F "model=gpt-image-2.5-sunburst" \\\n  -F "image[]=@reference.png" \\\n  -F "prompt=Turn this into a clean game asset concept"',label:'multipart/form-data',text:['编辑接口支持的文件格式、图片数量、尺寸、quality、background、output_format 与 mask 取决于模型和上游账号路线。由 HTTP 客户端生成 multipart Content-Type 与 boundary，不要手动设置成 application/json。']},
+    {title:'图像编辑',endpoint:'POST /v1/images/edits',code:'curl "$SUP3API_BASE_URL/v1/images/edits" \\\n  -H "Authorization: Bearer $SUP3API_API_KEY" \\\n  -F "model=gpt-image-2.6-sunburst" \\\n  -F "image[]=@reference.png" \\\n  -F "prompt=Turn this into a clean game asset concept"',label:'multipart/form-data',text:['编辑接口支持的文件格式、图片数量、尺寸、quality、background、output_format 与 mask 取决于模型和上游账号路线。由 HTTP 客户端生成 multipart Content-Type 与 boundary，不要手动设置成 application/json。']},
     {title:'保留每一张图片',code:JSON.stringify({created:1790630400,data:[{b64_json:'BASE64_IMAGE_BYTES'}],usage:{input_tokens:100,output_tokens:900,total_tokens:1000}},null,2),label:'示意响应（用量仅示意）',text:['遍历 data[]，解码 b64_json 或下载返回的 url。不要只保留第一张图。GPT Image 通常返回 Base64，部分兼容路线返回 URL；以实际响应为准。usage 不是每种路线都提供。','使用 Responses 的 image_generation 工具时，图片属于 output[] 中的 image_generation_call，其 result 是图片数据，不是 Images API 的 data[]。']},
   ]},
-  {id:'assets',group:'三维资产',title:'3D 接入：从这里开始',intro:'新应用用统一 API；已有 Tripo 或 Meshy 工作流用对应原生 API。接入页三选一。',sections:[
+  {id:'assets',group:'三维资产',title:'3D 接入：从这里开始',intro:'新应用使用统一 API；已有工作流可按部署计费模式选择原生兼容入口。',sections:[
     {title:'1. 选一种接入方式',headers:['方式','适合谁','入口'],rows:[['统一 API','希望切换供应商，统一接收资产','/v1/assets/jobs'],['Tripo 原生 API','已有 Tripo V3 请求代码','/providers/tripo/v3'],['Meshy 原生 API','已有 Meshy 请求代码','/providers/meshy']],links:[{label:'打开接入页 →',href:'/connect'},{label:'原生 API 迁移说明 →',href:'/docs/compatibility'}]},
     {title:'2. 填写输入',endpoint:'POST /v1/assets/jobs',code:JSON.stringify(sample('meshy',{model:'',formats:['glb']}),null,2),text:['这个统一示例可把 provider 改为 tripo。文字用 inputs.prompt；图片用 inputs.images；模型处理用 inputs.model_url 或本站 job_id。模型与供应商专属参数先通过估价校验。']},
-    {title:'3. 估价、创建、下载',headers:['步骤','调用'],rows:[['先校验，无生成费用','POST /v1/assets/quotes，使用相同请求体'],['创建任务，会消耗额度','POST /v1/assets/jobs，带 8–128 字符 Idempotency-Key'],['查询结果','GET /v1/assets/jobs/{id}；等 status=succeeded 且 delivery_status=ready 后下载 artifacts[]']],text:['重试同一次创建要复用幂等 ID。下载失败请重试交付，不重新生成。3D 使用供应商 credits，不扣 LLM 钱包。']},
+    {title:'3. 估价、创建、下载',headers:['步骤','调用'],rows:[['先校验，无生成费用','POST /v1/assets/quotes，使用相同请求体'],['创建任务，会消耗额度','POST /v1/assets/jobs，带 8–128 字符 Idempotency-Key'],['查询结果','GET /v1/assets/jobs/{id}；等 status=succeeded 且 delivery_status=ready 后下载 artifacts[]']],text:['重试同一次创建要复用幂等 ID。下载失败请重试交付，不重新生成。','capabilities.billing=wallet 时使用账户 USD 钱包，报价顶层 billing.reserved 为预计预留金额；仅统一 API 可创建。需要原生字段时使用 input_format + payload 封套。provider_native_credits 模式则使用运营者供应商积分。','接入页可手动读取当前 Key 的统一任务、查看冻结与实扣并下载文件；钱包与消费汇总仍在现有控制台。']},
     {title:'需要更多控制时',links:[{label:'输出格式、组件与扩展参数 →',href:'/docs/output'},{label:'结果字段与文件下载 →',href:'/docs/results'},{label:'任务状态、重试和费用 →',href:'/docs/lifecycle'},{label:'完整字段与限制（OpenAPI）',href:'/docs/assets.openapi.json'}]},
   ]},
   {id:'compatibility',group:'三维资产',title:'原生 API：迁移指南',intro:'客户端支持自定义地址时，修改 Base URL 和密钥，保留已覆盖端点的请求与返回格式。',sections:[
     {title:'1. 修改地址和密钥',headers:['供应商','Base URL','保留的路径'],rows:[['Tripo V3','https://YOUR_HOST/providers/tripo/v3','/generation、/models、/animations、/tasks'],['Meshy','https://YOUR_HOST/providers/meshy','/openapi/v1 或 /openapi/v2']],text:['Authorization: Bearer 使用 Sup3API Key。请求体直接用官方 JSON，不加 payload 封套；SDK 自动加版本时不要重复 /v3。'],links:[{label:'生成接入代码 →',href:'/connect'}]},
     {title:'2. 创建并查询',headers:['供应商','已支持的 POST 路径'],rows:[...nativeOperations.tripo!.map(o=>['Tripo',o.path]),...nativeOperations.meshy!.filter(o=>o.id!=='refine').map(o=>['Meshy',o.path])],text:['Tripo：GET /v3/tasks/{task_id}。Meshy：GET 创建路径/{task_id}，另支持 DELETE 和 /stream SSE；具体业务语义由上游决定。','Meshy preview 成功后，用返回的任务 ID 单独发 refine；本站不自动增加精修或转换。']},
     {title:'3. 重试使用同一幂等 ID',text:['POST 建议提供 8–128 字符的 Idempotency-Key。同一路径和规范化 JSON 重放已存状态码与响应体；不同参数返回 409，不保证重放动态响应头。未提供时每次调用都是新请求。','submission_unknown 表示仍在提交或结果不确定。凭 X-Sup3-Request-ID 联系运营者核对，不要换新 ID 重试。']},
-    {title:'迁移前确认',text:['前置任务必须由同一账号、网关 Key、供应商凭据通过此入口创建。历史任务、统一 job_ ID 不能混用；换 Key 后需处理旧任务迁移。','暂不支持 Tripo V2、上传/file_token、任务列表、Webhook、余额、历史任务导入及未列出的端点/查询参数。原生文件使用上游 URL 和有效期，不进入统一任务列表或持久资产库。','费用使用运营者供应商 credits，不扣 LLM 钱包。上游响应原样返回；网关入口错误使用 error.code 和 X-Sup3-Error-Origin: gateway，认证层使用站点错误格式。尚未进行全部 SDK 和付费生成的端到端认证。'],links:[{label:'详细兼容契约 ↗',href:'https://github.com/lanson-dev/Sup3API/blob/main/docs/COMPATIBILITY.md'},{label:'旧版字段封套（仅维护已有调用） →',href:'/docs/native'}]},
+    {title:'迁移前确认',text:['前置任务必须由同一账号、网关 Key、供应商凭据通过此入口创建。历史任务、统一 job_ ID 不能混用；换 Key 后需处理旧任务迁移。','暂不支持 Tripo V2、上传/file_token、任务列表、Webhook、供应商余额接口、历史任务导入及未列出的端点/查询参数。原生文件使用上游 URL 和有效期，不进入统一任务列表或持久资产库。','capabilities.billing=wallet 时禁用原生 POST；历史原生任务仍可按原路径查询。创建请改用统一 API 或 input_format + payload 封套。provider_native_credits 模式的原生创建消耗运营者供应商积分。','上游响应原样返回；网关入口错误使用 error.code 和 X-Sup3-Error-Origin: gateway，认证层使用站点错误格式。尚未进行全部 SDK 和付费生成的端到端认证。'],links:[{label:'详细兼容契约 ↗',href:'https://github.com/lanson-dev/Sup3API/blob/main/docs/COMPATIBILITY.md'},{label:'原生字段封套 →',href:'/docs/native'}]},
   ]},
   {id:'output',group:'三维资产',title:'统一输出与扩展参数',intro:'切换供应商时保持输入与交付要求；模型的视觉效果、拓扑、质量和生成时间仍可能不同。',sections:[
     {title:'可移植的请求',code:JSON.stringify(sample('meshy',{model:'',formats:['glb'],requiredComponents:['geometry','materials','textures']}),null,2),text:['模型字段省略时由各适配器选择默认版本；仅修改 provider 即可使用这组共同参数。指定 model 或供应商专属参数时，切换后必须重新核对能力。','output.formats 是必须交付的格式，required_components 是交付后验证的组件。缺少要求时 delivery_status=failed、error.code=output_requirements_unmet，output_validation.missing 列出差异。已有生成文件保留，不自动重新生成。']},
@@ -155,7 +155,7 @@ export const docs: DocPage[] = [
     {title:'供应商扩展',code:JSON.stringify({extensions:{meshy:{geometry_resolution:'4k'}}},null,2),text:['统一入口的 extensions.<provider> 使用经过验证的扩展字段，geometry_resolution=4k 需要 meshy-7.1。命名空间必须与 provider 一致。未知字段报错；需要上游新功能时可使用原生兼容入口。','旧 provider_options 与 parameters.formats 继续可用。新旧参数冲突会被拒绝；不要重复提交同名扩展。报价返回规范化后的 provider_options。']},
     {title:'先查能力，再校验估价',endpoint:'GET /v1/assets/capabilities',text:['providers[].operation_details 给出各操作的模型、可选格式、条件与 extension_fields 类型 / 枚举；providers[].native_api 公布原生兼容范围。再用相同请求调用 POST /v1/assets/quotes 验证具体参数组合。报价不提交生成任务。'],links:[{label:'API 迁移范围 →',href:'/docs/compatibility'},{label:'完整结果 →',href:'/docs/results'}]},
   ]},
-  {id:'native',group:'三维资产',title:'旧版原生字段封套',intro:'已有供应商请求体可以放入显式的原生字段封套。Sup3API 将受支持的字段转换为统一任务，然后执行同样的校验、鉴权和交付流程。',sections:[
+  {id:'native',group:'三维资产',title:'原生字段封套',intro:'已有供应商请求体可以放入显式的原生字段封套。Sup3API 将受支持的字段转换为统一任务，沿用统一接口的校验、鉴权、钱包计费与交付流程。',sections:[
     {title:'与原生 API 的区别',text:['本页只描述 input_format + payload 旧封套；迁移官方 API 工作流请使用 /providers/ 原生兼容入口。两者的任务 ID 和返回结构不同。'],links:[{label:'查看原生 API 迁移 →',href:'/docs/compatibility'}]},
     {title:'Tripo V3 字段',code:JSON.stringify(sample('tripo',{native:true,operation:'image_to_3d',image:imageURL}),null,2),text:['这是 Tripo V3 字段适配器，不是旧版 V2 task API 的完整路径代理。原生 input 支持公开 HTTPS 资源或本平台 job_id（用于模型处理），不接收其他账号的 file_token / task_id。']},
     {title:'Meshy 字段',code:JSON.stringify(sample('meshy',{native:true,operation:'image_to_3d',image:imageURL}),null,2)},
@@ -173,10 +173,11 @@ export const docs: DocPage[] = [
     {title:'交付与控制接口',headers:['接口','用途'],rows:[['POST /v1/assets/quotes','验证并估价；不消耗生成额度'],['GET /v1/assets/jobs','当前账号及 Key 的最近 100 个任务'],['GET /v1/assets/jobs/{id}','查询执行、阶段、资产和用量'],['POST /v1/assets/jobs/{id}/retry-delivery','重新交付生成成功但下载失败的任务'],['POST /v1/assets/jobs/{id}/refresh-artifacts','重新查询已成功任务的文件 URL 并提取'],['POST /v1/assets/jobs/{id}/cancel','本地排队任务可取消；Meshy 仅上游待处理阶段可取消；Tripo 适配器不提供上游取消']]},
     {title:'幂等性',text:['Idempotency-Key 为 8–128 字符。相同 Key、相同请求 ID 与相同规范化参数返回原任务（200），首次创建返回 202；请求 ID 相同但参数不同返回 409。网络中断时先用相同 ID 重试，不能随意生成新 ID。']},
     {title:'账号与密钥',text:['管理员在「账号管理」配置 Tripo/Meshy 上游 API Key。应用使用「API 密钥」中创建的 Sup3API Key；接入页三选一仅切换调用协议，不创建或更换供应商账号。','任务绑定创建时的上游账号。停用或替换上游凭据后，不会将已有任务转交其他账号。']},
-    {title:'费用边界',text:['3D quote 是供应商原生 credits 估算，multiplier=1。cost.kind=reported 才表示所有阶段已取得消耗报告；pending / partially_reported 不是最终账单。','3D 额度由运营者的供应商 API 账号支付，与 LLM USD 钱包独立，目前通过账号允许名单控制。网页中的 LLM 余额和 Key USD 限额不覆盖 3D 额度。Tripo Studio 订阅不自动转换为 API 余额。']},
+    {title:'费用与钱包',text:['capabilities.billing=wallet 时沿用账户 USD 钱包。报价顶层 billing 为预估，创建后 job.billing 记录预留、结算和退款；钱包与消费记录使用现有控制台。provider_native_credits 模式仍由运营者的供应商 API 积分支付。','quote 和 cost 保留供应商原生 credits 口径；cost.kind=reported 才表示所有阶段已取得消耗报告，pending / partially_reported 不是最终账单。客户实际扣款读取 job.billing.charged，不把供应商 credits 当成 USD。','提交结果不确定或费用待核对时，不要另建任务重试。文件交付失败也可能已经产生生成费用。Tripo Studio 订阅不自动转换为 API 余额。'],links:[{label:'账户钱包 →',href:'/dashboard'},{label:'调用记录 →',href:'/usage'}]},
+    {title:'任务结算字段',headers:['job.billing 字段','含义'],rows:[['unit','USD，与账户钱包一致'],['status','estimate 预估、held 已冻结、review 待核对、settled 已结算、refunded 已退回'],['reserved','本任务预留金额；held / review 状态下显示为冻结'],['charged / refunded','实际扣除与已退回金额']],text:['旧任务或供应商积分模式可能没有 billing 字段。GET /v1/assets/jobs 与 GET /v1/assets/jobs/{id} 只查询当前账号和 Key 的任务，不创建生成任务。']},
   ]},
   {id:'errors',group:'参考',title:'错误处理',intro:'协议不同，错误封套也可能不同。检查 HTTP 状态码，再读取 error；流式请求还需检查流中的错误事件。',sections:[
-    {title:'常见状态码',headers:['HTTP','含义','处理'],rows:[['400 / 422','字段、模型、模态或参数不支持','修改请求，不自动原样重试'],['401 / 403','认证、分组或资产额度权限不足','检查 Key 状态与账号开通情况'],['402','上游额度不足','由运营者补充供应商额度'],['404','接口、任务或资产不存在 / 无权访问','确认路径及创建任务所用 Key'],['409','幂等冲突、任务忙或不可取消','保持幂等参数，按具体 error.code 处理'],['429','速率限制','使用带抖动的指数退避'],['502 / 503','上游错误、未配置或交付不可用','区分生成与下载；不盲目重试付费 POST']]},
+    {title:'常见状态码',headers:['HTTP','含义','处理'],rows:[['400 / 422','字段、模型、模态或参数不支持','修改请求，不自动原样重试'],['401 / 403','认证、分组或资产额度权限不足','检查 Key 状态与账号开通情况'],['402','账户钱包或上游额度不足','按 error.code 检查钱包或联系运营者补充供应商额度'],['404','接口、任务或资产不存在 / 无权访问','确认路径及创建任务所用 Key'],['409','幂等冲突、任务忙或不可取消','保持幂等参数，按具体 error.code 处理'],['429','速率限制','使用带抖动的指数退避'],['502 / 503','上游错误、未配置或交付不可用','区分生成与下载；不盲目重试付费 POST']]},
     {title:'三维错误字段',code:JSON.stringify({error:{code:'invalid_request',message:'unsupported native payload field: unknown',retryable:false}},null,2),text:['retryable=true 不代表可以创建另一个付费任务。使用相同的幂等 ID 查询原提交状态。错误消息不会返回供应商 API Key。']},
   ]},
   {id:'testing',group:'参考',title:'测试与验收',intro:'先验证连接、权限与参数，再执行实际生成。接入页的诊断操作不会创建生成任务。',sections:[

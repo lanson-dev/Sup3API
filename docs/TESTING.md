@@ -12,7 +12,7 @@ Sup3API 是可独立部署的站点，包含首页、API 接入、文档、客�
 | `/connect` | 切换六种协议，确认端点、模型、输入框与生成代码同步变化 |
 | `/docs` | 搜索、目录跳转、代码复制、选中文本可读；Schema 下载 |
 | `/login`、`/keys` | 使用已有账号登录，创建测试网关密钥，确认密钥默认隐藏 |
-| `/dashboard`、`/usage` | 显示当前账号的实际数据；当前用量视图沿用 LLM 账本，不是统一 3D 账单 |
+| `/dashboard`、`/usage` | 钱包模式的统一 3D 任务结算后写入共享用量记录。冻结中和待核对的金额见任务详情 |
 | `/admin/dashboard` | 管理员配置上游账号、模型分组和站点参数 |
 
 手机宽度（约 390px）检查导航可点击、表单能填写、代码区域内部滚动。`/docs/errors` 中的错误 JSON 是文档示例，不表示当前调用失败。
@@ -50,7 +50,7 @@ Remove-Item Env:SUP3API_API_KEY
 4. 记录响应 `id`，每 3–5 秒查询 `GET /v1/assets/jobs/{id}`。只有 `status=succeeded` 且 `delivery_status=ready` 才开始下载。
 5. 使用创建任务的同一 Key 下载 `artifacts[]`，验证大小和 SHA-256，并在 Blender/Godot 中打开模型。查看 `components` 与 `steps[].provider_result`；没有骨骼的模型不应被当作已绑定。
 
-三维计费使用供应商原生 credits，与 LLM 的 USD 余额独立。Tripo Studio 订阅不自动等于 API 余额。文件交付失败时先排查交付状态，不重新创建付费任务。
+三维默认使用供应商原生 credits。启用[钱包模式](SUP3API.md#3d-钱包计费)后，先在能力接口确认 `billing=wallet`，再检查报价含有 `billing.status=estimate` 和预期的 USD 预留额。Tripo Studio 订阅不自动等于 API 余额。文件交付失败时先排查交付状态，避免重新创建付费任务。
 
 ## 4. 从源码启动自己的测试站
 
@@ -111,6 +111,11 @@ Windows 可把 `python` 换成 `py -3`。本机已有工具链还可使用 `.loc
 
 统一模式可选择多个输出格式和必需组件。Meshy 选择 FBX 后切换 Tripo，保留原要求并显示不支持；点击「改用通用 GLB 格式」恢复。通过报价验证扩展参数与模型。组件缺失检查在交付后完成，可能已产生供应商费用。
 
-`--assets` 另检查新输出契约报价、原生未认证/越权/不支持端点；不会 POST 原生生成。后端 `SUP3_TEST_DSN` 指向可创建临时 schema 的 PostgreSQL，运行 `go test ./internal/sup3` 可执行真实持久化 + 模拟上游测试。未设置时数据库测试跳过，不能据此声称幂等持久化已验证。
+`--assets` 另检查新输出契约报价、原生未认证/越权/不支持端点，不会 POST 原生生成。将 `SUP3_TEST_DSN` 指向可创建临时 schema 的测试 PostgreSQL（空格分隔的连接参数），在 `backend` 运行以下测试，覆盖模拟生成、真实持久化和钱包事务。未设置 DSN 时数据库测试跳过。
+
+```sh
+go test -tags unit ./internal/sup3 -count=1
+go test -tags unit ./internal/repository ./internal/service ./internal/handler ./internal/server/middleware ./internal/server/routes -run 'Test.*(Asset|Sup3)' -count=1
+```
 
 接入方式下拉仅有三个互斥选项：统一 API、Tripo 原生 API、Meshy 原生 API。统一模式的组件要求和扩展 JSON 收入默认折叠的「高级选项」，输出格式仍可直接选择。

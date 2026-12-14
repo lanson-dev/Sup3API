@@ -160,14 +160,14 @@ func extensionSchema(name string) map[string]any {
 		s["maximum"] = 1000
 	case "geometry_resolution":
 		s["enum"] = []string{"standard", "2k", "4k"}
-		s["description"] = "2k/4k require meshy-7.1"
+		s["description"] = "2k/4k require meshy-7.5 or meshy-7.1; multi-image 4k requires meshy-7.5"
 	case "geometry_quality":
 		s["enum"] = []string{"standard", "detailed"}
 	case "texture_quality":
 		s["enum"] = []string{"standard", "fast", "detailed", "extreme"}
 		s["description"] = "Requires texture; fast generation requires texture_version v3.5-20260815"
 	case "texture_version":
-		s["enum"] = []string{"v3.5-20260815"}
+		s["enum"] = modelsForOperation("tripo", "retexture")
 	case "rig_type":
 		s["enum"] = []string{"biped", "quadruped", "hexapod", "octopod", "avian", "serpentine", "aquatic"}
 		s["description"] = "v1.0-20240301 supports biped only"

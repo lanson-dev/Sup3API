@@ -35,27 +35,22 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 		return price, err
 	}
 	gen := strings.HasSuffix(r.Operation, "to_3d")
+	model, supported := findModel(p.ID, r.Operation, r.Model)
+	if gen && !supported {
+		return price, invalid("unsupported " + p.ID + " generation model; use a verified version for unified quotes")
+	}
 	if p.ID == "meshy" {
 		if err := validateOptions(*r, meshyOptions); err != nil {
 			return price, err
 		}
 		price.Source = "https://docs.meshy.ai/api/pricing"
-		base := 20.0
-		if gen {
-			switch r.Model {
-			case "meshy-7.1", "meshy-6":
-			case "meshy-6-lite", "meshy-t2":
-				base = 5
-			default:
-				return price, invalid("unsupported Meshy generation model")
-			}
-		}
+		price.AsOf = "2026-12-14"
 		resolution := r.Parameters.TextureResolution
 		if resolution == "" && (gen || r.Operation == "retexture") && r.Textured() {
 			resolution = "2k"
 			r.Parameters.TextureResolution = resolution
 		}
-		if gen && r.Model == "meshy-6-lite" && resolution != "2k" {
+		if gen && r.Model == "meshy-6-lite" && r.Textured() && resolution != "2k" {
 			return price, invalid("meshy-6-lite supports 2k textures only")
 		}
 		if r.Model == "meshy-t2" {
@@ -78,7 +73,7 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 		}
 		switch r.Operation {
 		case "text_to_3d", "image_to_3d", "multi_image_to_3d":
-			price.Credits = base
+			price.Credits = model.generationCredits
 			if r.Textured() {
 				price.Credits += texture
 			}
@@ -95,8 +90,11 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 		}
 		quality := option(*r, "geometry_resolution", "standard")
 		if quality != "standard" {
-			if !gen || r.Model != "meshy-7.1" || (quality != "2k" && quality != "4k") {
-				return price, invalid("geometry_resolution 2k/4k requires meshy-7.1 generation")
+			if !gen || !model.ultraGeometry || (quality != "2k" && quality != "4k") {
+				return price, invalid("geometry_resolution 2k/4k requires meshy-7.5 or meshy-7.1 generation")
+			}
+			if r.Operation == "multi_image_to_3d" && quality == "4k" && r.Model != "meshy-7.5" {
+				return price, invalid("multi-image geometry_resolution 4k requires meshy-7.5")
 			}
 			price.Credits += 5
 		}
@@ -108,13 +106,6 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 			return price, err
 		}
 		price.Source = "https://developers.tripo3d.ai/en/pricing"
-		if gen {
-			switch r.Model {
-			case "v3.1-20260211", "v3.0-20250812", "v2.5-20250123":
-			default:
-				return price, invalid("unsupported Tripo generation model")
-			}
-		}
 		quality := option(*r, "texture_quality", "standard")
 		if quality != "standard" && quality != "fast" && quality != "detailed" && quality != "extreme" {
 			return price, invalid("invalid texture_quality")
@@ -128,13 +119,7 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 			return price, invalid("generate_parts requires texture=false, pbr=false, triangle topology, smart_low_poly=false")
 		}
 		if f := r.Parameters.MaxFaces; f != 0 {
-			limit := 1500000
-			if r.Model == "v3.0-20250812" {
-				limit = 1000000
-			}
-			if r.Model == "v2.5-20250123" {
-				limit = 500000
-			}
+			limit := model.maxFaces
 			if option(*r, "geometry_quality", "standard") == "detailed" {
 				limit = 2000000
 			}
@@ -187,9 +172,6 @@ func (p *RemoteProvider) price(r *Request) (Price, error) {
 			}
 			geom := option(*r, "geometry_quality", "standard")
 			if geom == "detailed" {
-				if r.Model == "v2.5-20250123" {
-					return price, invalid("detailed geometry requires Tripo v3")
-				}
 				price.Credits += 20
 			} else if geom != "standard" {
 				return price, invalid("invalid geometry_quality")

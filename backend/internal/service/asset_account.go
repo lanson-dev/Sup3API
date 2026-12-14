@@ -7,11 +7,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/sup3"
 )
 
-func IsAssetPlatform(platform string) bool { return platform == "tripo" || platform == "meshy" }
+func IsAssetPlatform(platform string) bool {
+	spec, ok := domain.LookupPlatform(platform)
+	return ok && spec.Gateway == domain.PlatformGatewayAsset
+}
 
 func ValidateAssetAccount(a *Account) error {
 	if !IsAssetPlatform(a.Platform) {
@@ -58,9 +62,12 @@ func ResolveAssetAccount(ctx context.Context, admin AdminService, platform, bind
 		}
 		return accounts[i].ID < accounts[j].ID
 	})
+	readOnly := routing.ReadOnly && binding != ""
+	var loads map[int64]int
+	var first *Account
 	for i := range accounts {
 		a := &accounts[i]
-		if a.Platform != platform || a.Type != AccountTypeAPIKey || !a.IsSchedulable() || ValidateAssetAccount(a) != nil {
+		if a.Platform != platform || a.Type != AccountTypeAPIKey || !a.isSchedulable(!readOnly) || ValidateAssetAccount(a) != nil {
 			continue
 		}
 		if routing.GroupID > 0 && !slices.Contains(a.GroupIDs, routing.GroupID) {
@@ -74,13 +81,39 @@ func ResolveAssetAccount(ctx context.Context, admin AdminService, platform, bind
 		if binding != "" && binding != identity && binding != sup3.CredentialFingerprint(key) {
 			continue
 		}
+		if binding == "" && routing.AccountLoads != nil && len(accounts) > 1 {
+			if first == nil {
+				first = a
+				if a.Concurrency > 0 {
+					ids := make([]int64, len(accounts))
+					for i := range accounts {
+						ids[i] = accounts[i].ID
+					}
+					loads, err = routing.AccountLoads(ctx, ids)
+					if err != nil {
+						return nil, "", err
+					}
+				}
+			}
+			// Capacity must never silently change a public alias's model or price.
+			if routing.Model != "" && first.GetMappedModel(routing.Model) != a.GetMappedModel(routing.Model) {
+				continue
+			}
+			if a.Concurrency > 0 && loads[a.ID] >= a.Concurrency {
+				continue
+			}
+		}
 		// Preserve a legacy fingerprint for already persisted native tasks.
 		if binding != "" {
 			identity = binding
 		}
 		provider := sup3.NewProvider(platform, key)
 		provider.ResolveModel = a.GetMappedModel
+		provider.AccountRateMultiplier = a.BillingRateMultiplier()
 		return provider, identity, nil
+	}
+	if first != nil {
+		return nil, "", &sup3.APIError{Code: "asset_concurrency_limit", Message: "asset in-flight task limit reached", HTTPStatus: 429, Retryable: true}
 	}
 	return nil, "", &sup3.APIError{Code: "provider_account_unavailable", Message: "configure or enable the original upstream account in administrator account management", HTTPStatus: 503, Retryable: true}
 }

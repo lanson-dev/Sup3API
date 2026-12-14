@@ -52,10 +52,19 @@ Tripo 创建：`POST /generation/text-to-model`、`/generation/image-to-model`�
 
 原生入口不支持任务列表、上传/file_token、webhook/callback、账号余额、历史导入、Tripo V2、未列出端点和查询参数。图片/模型优先使用公开 HTTPS；Meshy 原生 data URI 仍受上游限制。请求/非流响应最大 16 MiB。
 
-原生任务不在统一 Job 列表，不进入持久资产存储或统一交付校验，直接使用上游下载 URL。所有 3D 请求由运营者供应商 credits 支付，使用资产用户允许名单，当前不扣 LLM 钱包、不形成统一账单。Tripo Studio 会员不自动等于 API 额度。
+原生任务不在统一 Job 列表，不进入持久资产存储或统一交付校验，直接使用上游下载 URL。两种模式都要求资产用户允许名单和有效分组。供应商向运营者收取积分，Tripo Studio 会员不自动等于 API 额度。
+
+以 `GET /v1/assets/capabilities` 返回的 `billing` 判断模式。
+
+| 模式 | 允许创建任务的入口 | 用户计费 |
+| --- | --- | --- |
+| `provider_native_credits`（默认） | 统一及支持的原生端点 | 不扣站内钱包 |
+| `wallet` | 仅 `POST /v1/assets/jobs`，可使用已支持的原生字段封套 | 创建冻结 USD，供应商确认生成成功后扣费 |
+
+钱包模式下原生创建返回 403 `asset_wallet_requires_job`，已绑定的原生历史任务保留查询能力。统一任务的 `quote`、`cost` 表示供应商积分，`billing` 表示客户钱包。报价接口不会冻结余额，具体金额以创建响应为准。已生成但交付失败的任务使用 `retry-delivery`，不会重复计费。有关对账和退款见[钱包计费](SUP3API.md#3d-钱包计费)。
 
 上游状态/JSON 错误原样返回；网关错误使用 `error.code`，原生入口错误标记 `X-Sup3-Error-Origin: gateway`，认证层采用站点认证错误结构。
 
 ## 验证范围
 
-模拟上游覆盖保留新字段、preview/refine、SSE、DELETE 错误、任务隔离及持久幂等。PostgreSQL 集成测试使用临时 schema。真实站点仅测试免费报价/能力及拒绝路径；尚未进行付费生成和全部官方 SDK 的端到端认证。测试步骤见 [TESTING.md](TESTING.md)。
+模拟上游覆盖保留新字段、preview/refine、SSE、DELETE 错误、任务隔离及持久幂等。PostgreSQL 集成测试使用临时 schema 验证冻结、并发准入、退款、结算和人工对账。免费检查不验证真实扣费、最终交付或全部官方 SDK。测试步骤见 [TESTING.md](TESTING.md)。

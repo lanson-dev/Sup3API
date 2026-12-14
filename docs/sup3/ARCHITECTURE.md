@@ -1,8 +1,9 @@
 # Sup3API: additive 3D API extension
 
 Sup3API is a fork of Wei-Shaw/sub2api. Keep the upstream Go module name and existing
-LLM providers intact. New code belongs in `backend/internal/sup3`; host integration
-belongs in `backend/internal/server/routes/sup3.go`. Avoid generated Ent/Wire changes.
+LLM providers intact. The asset engine lives in `backend/internal/sup3`. Routes
+wire host pricing, account selection, eligibility and transactional billing hooks
+into the engine. Avoid generated Ent/Wire changes.
 The host owns administrator upstream accounts and application API-key authentication.
 Tripo/Meshy credentials live in account management, never in application key records. Sup3 owns 3D requests, provider adapters,
 durable jobs, native-credit pricing, artifacts and portable component extraction.
@@ -22,9 +23,13 @@ Game rules, editors, scenes and DCC import bridges remain outside this API servi
   inverse bind matrices and vertex-to-joint mappings. Do not invent a rig for an
   unrigged asset. Report absent/unsupported components explicitly.
 - Quotes and usage use **provider-native credits** with a default multiplier of 1.
-  Tripo currently publishes USD 0.01/credit. Meshy plan credits do not establish a
-  universal USD conversion; do not invent one. Keep these costs separate from the
-  host's LLM USD wallet. The upstream key owner pays the provider directly.
+  The upstream key owner pays the provider directly. Cost reporting snapshots
+  the configured USD rate for each supplier. Missing costs leave the margin unknown.
+- Optional wallet billing reuses the host's per-request pricing, balance and
+  usage logs. Job creation and a balance hold commit together. A confirmed
+  generation settles once, even if delivery fails. A confirmed failure or
+  cancellation refunds the hold. Uncertain outcomes retain the hold for review.
+  See the [wallet runbook](../SUP3API.md#3d-钱包计费).
 - Authentication method is provider-specific. This implementation uses official API
   keys supplied by the operator. Studio browser sessions are not API keys and are
   not silently substituted when the official API has no credit.

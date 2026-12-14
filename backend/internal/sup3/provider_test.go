@@ -21,7 +21,15 @@ func TestOfficialQuotesAndValidation(t *testing.T) {
 		{name: "tripo bare", provider: "tripo", op: "text_to_3d", params: Parameters{Texture: boolp(false)}, want: 10},
 		{name: "tripo HD", provider: "tripo", op: "image_to_3d", options: map[string]json.RawMessage{"texture_quality": json.RawMessage(`"detailed"`)}, want: 40},
 		{name: "meshy default", provider: "meshy", op: "text_to_3d", want: 30},
+		{name: "meshy 7.5", provider: "meshy", op: "text_to_3d", model: "meshy-7.5", want: 30},
+		{name: "meshy 7.5 bare", provider: "meshy", op: "text_to_3d", model: "meshy-7.5", params: Parameters{Texture: boolp(false)}, want: 20},
+		{name: "meshy 7.5 8k", provider: "meshy", op: "image_to_3d", model: "meshy-7.5", params: Parameters{TextureResolution: "8k"}, want: 35},
+		{name: "meshy 7.5 Ultra", provider: "meshy", op: "text_to_3d", model: "meshy-7.5", options: map[string]json.RawMessage{"geometry_resolution": json.RawMessage(`"4k"`)}, want: 35},
+		{name: "meshy floating version cannot promise a quote", provider: "meshy", op: "text_to_3d", model: "latest", bad: true},
+		{name: "tripo retired generation", provider: "tripo", op: "text_to_3d", model: "v2.5-20250123", bad: true},
+		{name: "tripo discovered P2 requires a separate contract", provider: "tripo", op: "text_to_3d", model: "P2-20260801", bad: true},
 		{name: "meshy lite", provider: "meshy", op: "image_to_3d", model: "meshy-6-lite", want: 15},
+		{name: "meshy lite bare", provider: "meshy", op: "image_to_3d", model: "meshy-6-lite", params: Parameters{Texture: boolp(false)}, want: 5},
 		{name: "meshy 8k", provider: "meshy", op: "text_to_3d", params: Parameters{TextureResolution: "8k"}, want: 35},
 		{name: "meshy rig", provider: "meshy", op: "rig", want: 5},
 		{name: "tripo rig", provider: "tripo", op: "rig", want: 25},
@@ -59,6 +67,66 @@ func TestOfficialQuotesAndValidation(t *testing.T) {
 			}
 			if c.provider == "meshy" && q.USD != nil {
 				t.Fatal("unverified USD conversion")
+			}
+		})
+	}
+}
+
+func TestMeshy75GenerationWireContracts(t *testing.T) {
+	for _, operation := range []string{"text_to_3d", "image_to_3d", "multi_image_to_3d"} {
+		t.Run(operation, func(t *testing.T) {
+			r := Request{Operation: operation, Model: "meshy-7.5", Inputs: Inputs{Prompt: "crate"}, ProviderOptions: map[string]json.RawMessage{"geometry_resolution": json.RawMessage(`"4k"`)}}
+			if operation != "text_to_3d" {
+				r.Inputs = Inputs{Images: []string{"https://example.com/front.png"}}
+				if operation == "multi_image_to_3d" {
+					r.Inputs.Images = append(r.Inputs.Images, "https://example.com/back.png")
+				}
+			}
+			p := NewProvider("meshy", "test-secret")
+			if p.AccountRateMultiplier != 1 {
+				t.Fatal("default account cost multiplier must be one")
+			}
+			p.AccountRateMultiplier = 0.5
+			quote, err := p.Prepare(&r)
+			if err != nil || quote.Credits != 35 || quote.Multiplier != 1 || quote.AsOf != "2026-12-14" {
+				t.Fatalf("official quote must not be scaled by the account multiplier: %+v, %v", quote, err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["ai_model"] != "meshy-7.5" || body["geometry_resolution"] != "4k" {
+					t.Errorf("model or Ultra parameters lost: %+v", body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"result":"model-75"}`))
+			}))
+			defer server.Close()
+			p.BaseURL = server.URL
+			step, err := p.Submit(context.Background(), r, stepName(r), "")
+			if err != nil || step.UpstreamID != "model-75" {
+				t.Fatalf("step=%+v, err=%v", step, err)
+			}
+		})
+	}
+}
+
+func TestMeshyMultiImageUltraModelBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		model, quality string
+		accepted       bool
+	}{
+		{"meshy-7.5", "4k", true},
+		{"meshy-7.1", "4k", false},
+		{"meshy-7.1", "2k", true},
+		{"meshy-6", "2k", false},
+	} {
+		t.Run(tc.model+"/"+tc.quality, func(t *testing.T) {
+			r := Request{Operation: "multi_image_to_3d", Model: tc.model, Inputs: Inputs{Images: []string{"https://example.com/front.png", "https://example.com/back.png"}}, ProviderOptions: map[string]json.RawMessage{"geometry_resolution": json.RawMessage(`"` + tc.quality + `"`)}}
+			_, err := NewProvider("meshy", "test").Prepare(&r)
+			if (err == nil) != tc.accepted {
+				t.Fatalf("accepted=%v, err=%v", tc.accepted, err)
 			}
 		})
 	}
